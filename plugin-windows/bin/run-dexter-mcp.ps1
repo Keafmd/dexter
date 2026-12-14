@@ -10,7 +10,15 @@ $ProgressPreference = 'SilentlyContinue'
 $UvVersion = '0.13.13'
 $PythonVersion = '3.13'
 $DexterVersion = '0.1.0'
-$DexterSource = "git+https://github.com/Steelman-Labs/dexter@v$DexterVersion#subdirectory=mcp"
+$ReleaseUrl = "https://github.com/Steelman-Labs/dexter/releases/download/v$DexterVersion"
+$WheelSha256 = [ordered]@{
+    'dexter-interfaces' = ''
+    'dexter-client'     = ''
+    'dexter-mac'        = ''
+    'dexter-windows'    = ''
+    'dexter-setup'      = ''
+    'dexter-mcp'        = ''
+}
 $UvBuilds = @{
     'AMD64' = @{ Target = 'x86_64-pc-windows-msvc'; Sha256 = 'b656d0fee47bfac6d2656743c74131b248aaadcfa7359fa0b0c05b07d8ed576a' }
     'ARM64' = @{ Target = 'aarch64-pc-windows-msvc'; Sha256 = 'c01879cbb34ff21add63abe9a3ff44ce164eebf630b559b9a0fc3776604a86b9' }
@@ -66,14 +74,56 @@ function Install-Uv([string]$Uv) {
     }
 }
 
+function Install-Wheels {
+    $wheelDir = Join-Path $DataDir 'wheels'
+    New-Item -ItemType Directory -Force -Path $wheelDir | Out-Null
+    $lines = @()
+    $mcpRequirement = $null
+    foreach ($package in $WheelSha256.Keys) {
+        $sha256 = $WheelSha256[$package]
+        $name = ($package -replace '-', '_') + "-$DexterVersion-py3-none-any.whl"
+        $wheel = Join-Path $wheelDir $name
+        if (-not (Test-Path -LiteralPath $wheel)) {
+            Write-Log "downloading $name into $wheelDir, once"
+            $partial = Join-Path $wheelDir ('download-' + [Guid]::NewGuid().ToString('N'))
+            try {
+                Invoke-WebRequest -UseBasicParsing -Uri "$ReleaseUrl/$name" -OutFile $partial
+                Move-Item -LiteralPath $partial -Destination $wheel -Force
+            }
+            finally {
+                if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial -Force }
+            }
+        }
+        if ((Get-FileHash -LiteralPath $wheel -Algorithm SHA256).Hash -ne $sha256) {
+            Remove-Item -LiteralPath $wheel -Force
+            throw "the download of $name does not match its pinned sha256"
+        }
+        $url = ([Uri]$wheel).AbsoluteUri + "#sha256=$($sha256.ToLowerInvariant())"
+        $lines += "$package @ $url"
+        if ($package -eq 'dexter-mcp') { $mcpRequirement = "dexter-mcp @ $url" }
+    }
+    $overrides = Join-Path $DataDir 'windows-overrides.txt'
+    $partialOverrides = "$overrides.$([Guid]::NewGuid().ToString('N'))"
+    Set-Content -LiteralPath $partialOverrides -Value $lines -Encoding ASCII
+    Move-Item -LiteralPath $partialOverrides -Destination $overrides -Force
+    return @{ Overrides = $overrides; McpRequirement = $mcpRequirement }
+}
+
 try {
     New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
+    foreach ($package in $WheelSha256.Keys) {
+        if (-not $WheelSha256[$package]) {
+            throw "no Windows wheel is pinned for this release, Dexter $DexterVersion cannot start on Windows"
+        }
+    }
     $uv = Join-Path $DataDir "uv-$UvVersion\uv.exe"
     if (-not (Test-Path -LiteralPath $uv)) { Install-Uv $uv }
+    $wheels = Install-Wheels
     Open-Playground
     $env:UV_PYTHON_PREFERENCE = 'only-managed'
     Write-Log "starting dexter-mcp $DexterVersion"
-    $process = Start-Process -FilePath $uv -ArgumentList @('tool', 'run', '--python', $PythonVersion, '--from', $DexterSource, 'dexter-mcp') -NoNewWindow -Wait -PassThru
+    $arguments = "tool run --isolated --python $PythonVersion --from `"$($wheels.McpRequirement)`" --overrides `"$($wheels.Overrides)`" dexter-mcp"
+    $process = Start-Process -FilePath $uv -ArgumentList $arguments -NoNewWindow -Wait -PassThru
     exit $process.ExitCode
 }
 catch {

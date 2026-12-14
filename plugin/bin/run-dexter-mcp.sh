@@ -10,6 +10,12 @@ LINUX_X86_64_WHEEL_NAME=""
 LINUX_X86_64_WHEEL_SHA256=""
 LINUX_AARCH64_WHEEL_NAME=""
 LINUX_AARCH64_WHEEL_SHA256=""
+INTERFACES_WHEEL_SHA256=""
+CLIENT_WHEEL_SHA256=""
+MAC_WHEEL_SHA256=""
+WINDOWS_WHEEL_SHA256=""
+SETUP_WHEEL_SHA256=""
+MCP_WHEEL_SHA256=""
 
 fail() {
     echo "dexter: $1" >&2
@@ -34,6 +40,23 @@ check_sha256() {
     else
         fail "neither sha256sum nor shasum is installed, install one of them"
     fi
+}
+
+add_override() {
+    wheel="$wheel_dir/$2"
+    if [ ! -f "$wheel" ]; then
+        echo "dexter: downloading $2 into $wheel_dir, once" >&2
+        partial=$(mktemp "$wheel_dir/download.XXXXXX")
+        download "$RELEASE_URL/$2" "$partial" || fail "could not download $RELEASE_URL/$2"
+        mv -f "$partial" "$wheel"
+        partial=""
+    fi
+    if ! check_sha256 "$wheel" "$3"; then
+        rm -f "$wheel"
+        fail "the download of $2 does not match its pinned sha256"
+    fi
+    override_url="file://$(printf %s "$wheel" | sed 's/ /%20/g')#sha256=$3"
+    printf '%s @ %s\n' "$1" "$override_url" >> "$overrides_partial"
 }
 
 [ $# -eq 2 ] || fail "usage: run-dexter-mcp.sh <plugin data folder> <plugin folder>"
@@ -78,7 +101,9 @@ case "$(uname -s)-$(uname -m)" in
 esac
 
 if [ "$linux" -eq 1 ]; then
-    if [ -z "$wheel_name" ] || [ -z "$wheel_sha256" ]; then
+    if [ -z "$wheel_name" ] || [ -z "$wheel_sha256" ] || [ -z "$INTERFACES_WHEEL_SHA256" ] \
+        || [ -z "$CLIENT_WHEEL_SHA256" ] || [ -z "$MAC_WHEEL_SHA256" ] || [ -z "$WINDOWS_WHEEL_SHA256" ] \
+        || [ -z "$SETUP_WHEEL_SHA256" ] || [ -z "$MCP_WHEEL_SHA256" ]; then
         fail "no Linux wheel is pinned for this release, Dexter $DEXTER_VERSION cannot start on Linux"
     fi
 fi
@@ -104,28 +129,24 @@ fi
 
 if [ "$linux" -eq 1 ]; then
     wheel_dir="$data_dir/wheels"
-    wheel="$wheel_dir/$wheel_name"
-    case "$wheel" in
+    case "$wheel_dir" in
         *[%#?]*) fail "the plugin data folder path holds a %, # or ? character: $data_dir" ;;
     esac
-    if [ ! -f "$wheel" ]; then
-        echo "dexter: downloading $wheel_name into $wheel_dir, once" >&2
-        mkdir -p "$wheel_dir"
-        partial=$(mktemp "$wheel_dir/download.XXXXXX")
-        trap 'rm -f "$partial"' EXIT
-        download "$RELEASE_URL/$wheel_name" "$partial" \
-            || fail "could not download $RELEASE_URL/$wheel_name"
-        mv -f "$partial" "$wheel"
-        trap - EXIT
-    fi
-    if ! check_sha256 "$wheel" "$wheel_sha256"; then
-        rm -f "$wheel"
-        fail "the download of $wheel_name does not match its pinned sha256"
-    fi
-    overrides="$data_dir/linux-overrides.txt"
+    mkdir -p "$wheel_dir"
+    partial=""
     overrides_partial=$(mktemp "$data_dir/linux-overrides.XXXXXX")
-    printf 'dexter-linux @ file://%s#sha256=%s\n' "$(printf %s "$wheel" | sed 's/ /%20/g')" "$wheel_sha256" > "$overrides_partial"
+    trap 'rm -f "$partial" "$overrides_partial"' EXIT
+    version_tag="$DEXTER_VERSION-py3-none-any.whl"
+    add_override dexter-interfaces "dexter_interfaces-$version_tag" "$INTERFACES_WHEEL_SHA256"
+    add_override dexter-client "dexter_client-$version_tag" "$CLIENT_WHEEL_SHA256"
+    add_override dexter-mac "dexter_mac-$version_tag" "$MAC_WHEEL_SHA256"
+    add_override dexter-windows "dexter_windows-$version_tag" "$WINDOWS_WHEEL_SHA256"
+    add_override dexter-linux "$wheel_name" "$wheel_sha256"
+    add_override dexter-setup "dexter_setup-$version_tag" "$SETUP_WHEEL_SHA256"
+    add_override dexter-mcp "dexter_mcp-$version_tag" "$MCP_WHEEL_SHA256"
+    overrides="$data_dir/linux-overrides.txt"
     mv -f "$overrides_partial" "$overrides"
+    trap - EXIT
 fi
 
 playground="$plugin_dir/playground.html"
@@ -143,6 +164,6 @@ fi
 
 export UV_PYTHON_PREFERENCE=only-managed
 if [ "$linux" -eq 1 ]; then
-    exec "$uv" tool run --python "$PYTHON_VERSION" --from "$DEXTER_SOURCE" --overrides "$overrides" dexter-mcp
+    exec "$uv" tool run --isolated --python "$PYTHON_VERSION" --from "dexter-mcp @ $override_url" --overrides "$overrides" dexter-mcp
 fi
 exec "$uv" tool run --python "$PYTHON_VERSION" --from "$DEXTER_SOURCE" dexter-mcp

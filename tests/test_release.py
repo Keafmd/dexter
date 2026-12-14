@@ -64,7 +64,7 @@ def test_the_codex_mcp_runs_the_launcher_with_the_data_folder_and_the_plugin_fol
     assert not (PLUGIN / "bin" / "run-dexter-mcp-in-data-folder.sh").exists()
 
 
-WINDOWS_FLAGS = ["-NoProfile", "-NonInteractive", "-File"]
+WINDOWS_FLAGS = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
 
 
 def test_the_windows_plugin_starts_powershell_with_the_launcher_for_each_host():
@@ -363,52 +363,103 @@ def test_an_unsupported_linux_machine_is_refused_by_name(tmp_path):
     assert "riscv64" in result.stderr
 
 
-def pinned_linux_launcher(folder: Path, machine: str, sha256: str) -> tuple[Path, str]:
+UNIVERSAL_WHEELS = {
+    "INTERFACES": "dexter_interfaces",
+    "CLIENT": "dexter_client",
+    "MAC": "dexter_mac",
+    "WINDOWS": "dexter_windows",
+    "SETUP": "dexter_setup",
+    "MCP": "dexter_mcp",
+}
+OVERRIDDEN = [
+    "dexter-interfaces",
+    "dexter-client",
+    "dexter-mac",
+    "dexter-windows",
+    "dexter-linux",
+    "dexter-setup",
+    "dexter-mcp",
+]
+
+
+def pin(text: str, variable: str, value: str) -> str:
+    text, count = re.subn(rf'^{variable}=""$', f'{variable}="{value}"', text, flags=re.MULTILINE)
+    assert count == 1, variable
+    return text
+
+
+def pinned_linux_launcher(folder: Path, machine: str, skip: str | None = None) -> tuple[Path, dict[str, bytes]]:
     key = "X86_64" if machine == "x86_64" else "AARCH64"
-    wheel_name = f"dexter_linux-0.1.0-py3-none-manylinux_2_39_{machine}.whl"
-    text = LAUNCHER.read_text()
-    text, count = RELEASE_URL_LINE.subn(f'RELEASE_URL="file://{folder}"', text)
+    version = VERSION_LINE.search(LAUNCHER.read_text())["version"]
+    names = {
+        f"LINUX_{key}": f"dexter_linux-{version}-py3-none-manylinux_2_39_{machine}.whl",
+        **{prefix: f"{package}-{version}-py3-none-any.whl" for prefix, package in UNIVERSAL_WHEELS.items()},
+    }
+    text, count = RELEASE_URL_LINE.subn(f'RELEASE_URL="file://{folder}"', LAUNCHER.read_text())
     assert count == 1
-    for field, value in (("NAME", wheel_name), ("SHA256", sha256)):
-        text, count = re.subn(
-            rf'^LINUX_{key}_WHEEL_{field}=""$',
-            f'LINUX_{key}_WHEEL_{field}="{value}"',
-            text,
-            flags=re.MULTILINE,
-        )
-        assert count == 1
+    wheels = {}
+    for prefix, name in names.items():
+        content = f"wheel {name}".encode()
+        wheels[name] = content
+        (folder / name).write_bytes(content)
+        if prefix.startswith("LINUX"):
+            text = pin(text, f"{prefix}_WHEEL_NAME", name)
+            variable = f"{prefix}_WHEEL_SHA256"
+        else:
+            variable = f"{prefix}_WHEEL_SHA256"
+        if prefix != skip:
+            text = pin(text, variable, hashlib.sha256(content).hexdigest())
     launcher = folder / "pinned-launcher.sh"
     launcher.write_text(text)
-    return launcher, wheel_name
+    return launcher, wheels
 
 
 @pytest.mark.parametrize("machine", ["x86_64", "aarch64"])
-def test_the_linux_launcher_overrides_dexter_linux_with_the_checked_wheel(tmp_path, machine):
-    wheel = b"a wheel"
-    sha256 = hashlib.sha256(wheel).hexdigest()
-    launcher, wheel_name = pinned_linux_launcher(tmp_path, machine, sha256)
-    (tmp_path / wheel_name).write_bytes(wheel)
+def test_the_linux_launcher_installs_every_package_from_the_checked_wheels(tmp_path, machine):
+    launcher, wheels = pinned_linux_launcher(tmp_path, machine)
     data_dir = tmp_path / "plugin data"
     bin_dir = fake_tools(tmp_path, system="Linux", machine=machine, opener="xdg-open")
     fake_uv(data_dir, tmp_path)
     result = start(data_dir, bin_dir, launcher)
     assert (result.returncode, result.stdout) == (0, "")
-    assert result.stderr == (f"dexter: downloading {wheel_name} into {data_dir / 'wheels'}, once\n")
+    assert result.stderr.count("downloading") == len(wheels)
     assert opened(tmp_path) == [str(PLAYGROUND)]
-    (arguments,) = started(tmp_path)
     overrides = data_dir / "linux-overrides.txt"
-    version = VERSION_LINE.search(LAUNCHER.read_text())["version"]
-    source = f"git+https://github.com/Steelman-Labs/dexter@v{version}#subdirectory=mcp"
-    assert arguments == (f"tool run --python 3.13 --from {source} --overrides {overrides} dexter-mcp")
-    cached = data_dir / "wheels" / wheel_name
-    assert cached.read_bytes() == wheel
-    encoded = str(cached).replace(" ", "%20")
-    assert overrides.read_text() == f"dexter-linux @ file://{encoded}#sha256={sha256}\n"
+    lines = overrides.read_text().splitlines()
+    assert [line.split(" @ ")[0] for line in lines] == OVERRIDDEN
+    for name, content in wheels.items():
+        cached = data_dir / "wheels" / name
+        assert cached.read_bytes() == content
+        encoded = str(cached).replace(" ", "%20")
+        assert f"file://{encoded}#sha256={hashlib.sha256(content).hexdigest()}" in overrides.read_text()
+    (arguments,) = started(tmp_path)
+    mcp_name = next(name for name in wheels if name.startswith("dexter_mcp-"))
+    mcp_url = "file://" + str(data_dir / "wheels" / mcp_name).replace(" ", "%20")
+    mcp_sha256 = hashlib.sha256(wheels[mcp_name]).hexdigest()
+    assert arguments == (
+        f"tool run --isolated --python 3.13 --from dexter-mcp @ {mcp_url}#sha256={mcp_sha256}"
+        f" --overrides {overrides} dexter-mcp"
+    )
+    assert "git" not in arguments
+
+
+def test_the_linux_launcher_refuses_before_any_download_when_one_wheel_is_unpinned(tmp_path):
+    launcher, _ = pinned_linux_launcher(tmp_path, "x86_64", skip="SETUP")
+    data_dir = tmp_path / "plugin data"
+    bin_dir = fake_tools(tmp_path, system="Linux", machine="x86_64", opener="xdg-open")
+    fake_uv(data_dir, tmp_path)
+    result = start(data_dir, bin_dir, launcher)
+    assert result.returncode != 0
+    assert "no Linux wheel is pinned for this release" in result.stderr
+    assert not (data_dir / "wheels").exists()
+    assert opened(tmp_path) == []
+    assert not (tmp_path / "started").exists()
 
 
 def test_the_linux_launcher_rejects_a_wheel_that_misses_its_pin(tmp_path):
-    launcher, wheel_name = pinned_linux_launcher(tmp_path, "x86_64", "0" * 64)
-    (tmp_path / wheel_name).write_bytes(b"another wheel")
+    launcher, wheels = pinned_linux_launcher(tmp_path, "x86_64")
+    damaged = next(name for name in wheels if name.startswith("dexter_client-"))
+    (tmp_path / damaged).write_bytes(b"another wheel")
     data_dir = tmp_path / "plugin data"
     bin_dir = fake_tools(tmp_path, system="Linux", machine="x86_64", opener="xdg-open")
     fake_uv(data_dir, tmp_path)
@@ -416,8 +467,31 @@ def test_the_linux_launcher_rejects_a_wheel_that_misses_its_pin(tmp_path):
     assert result.returncode != 0
     assert result.stdout == ""
     assert "does not match its pinned sha256" in result.stderr
-    assert not (data_dir / "wheels" / wheel_name).exists()
+    assert not (data_dir / "wheels" / damaged).exists()
+    assert opened(tmp_path) == []
     assert not (tmp_path / "started").exists()
+
+
+def test_the_windows_launcher_installs_from_pinned_wheels_without_git():
+    text = WINDOWS_LAUNCHER.read_text()
+    assert "git+" not in text
+    assert "subdirectory" not in text
+    for package in OVERRIDDEN:
+        assert (package in text) == (package != "dexter-linux")
+    assert "--isolated" in text
+    assert "--overrides" in text
+    assert "-ExecutionPolicy" not in text
+
+
+def test_the_mac_launcher_keeps_its_git_source(tmp_path):
+    data_dir = tmp_path / "plugin data"
+    bin_dir = fake_tools(tmp_path)
+    fake_uv(data_dir, tmp_path)
+    assert start(data_dir, bin_dir).returncode == 0
+    version = VERSION_LINE.search(LAUNCHER.read_text())["version"]
+    assert started(tmp_path) == [
+        f"tool run --python 3.13 --from git+https://github.com/Steelman-Labs/dexter@v{version}#subdirectory=mcp dexter-mcp"
+    ]
 
 
 def launcher_for_this_commit(folder: Path) -> Path:

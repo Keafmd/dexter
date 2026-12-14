@@ -5,6 +5,8 @@
       "args": [
         "-NoProfile",
         "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
         "-File",
         "${CLAUDE_PLUGIN_ROOT}/bin/run-dexter-mcp.ps1",
         "${CLAUDE_PLUGIN_DATA}",
