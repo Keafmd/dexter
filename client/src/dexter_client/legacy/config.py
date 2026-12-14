@@ -87,7 +87,7 @@ STOP_JOIN_S = 5.0
 
 APP_SUFFIX = ".app"
 PS_TIMEOUT_S = 5.0
-PROBE_MODULE = "dexter_client.permissions"
+PROBE_MODULE = "dexter_client.legacy.permissions"
 PYOBJC_IMPORT_AND_EXIT_S = 10.0
 NO_RESTART_TEXT = "If macOS offers Quit & Reopen, choose Later. Dexter-1 needs no restart."
 RECONNECT_TEXT = (
@@ -113,6 +113,5 @@ TOOK_CONTROL = SessionState(
 )
 
 MAX_CLICK_COUNT = 3
-DRAG_STEPS = 20
 DRAG_STEP_S = 0.01
 DRAG_HOLD_S = 0.1

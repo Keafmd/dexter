@@ -13,7 +13,7 @@ from ApplicationServices import (
 )
 from Quartz import CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess
 
-from dexter_client.config import (
+from dexter_client.legacy.config import (
     APP_SUFFIX,
     NO_RESTART_TEXT,
     PROBE_MODULE,

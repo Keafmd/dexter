@@ -69,6 +69,7 @@ MAC = ConfigMessage("0.1.0", Platform.MACOS)
 MESSAGES = [
     MAC,
     ConfigMessage("0.1.0", Platform.LINUX),
+    ConfigMessage("0.1.0", Platform.WINDOWS),
     ConfigMessage("0.4.0", Platform.MACOS, features=ALL_FEATURES),
     ConfigMessage("0.4.0", Platform.LINUX, features=frozenset({Feature.STEP_MODE})),
     SERVER_CONFIG,
@@ -341,3 +342,24 @@ def plain_http_url():
 def test_a_plain_http_server_is_no_server(plain_http_url):
     result = probe_server(plain_http_url, None)
     assert (result.outcome, result.found) == (ProbeOutcome.NONE, False)
+
+
+def test_platform_wire_values_are_stable():
+    assert {platform.name: platform.value for platform in Platform} == {
+        "MACOS": "macos",
+        "LINUX": "linux",
+        "WINDOWS": "windows",
+    }
+
+
+@pytest.mark.parametrize("platform", list(Platform))
+def test_config_message_round_trips_every_platform(platform):
+    message = ConfigMessage("0.1.0", platform)
+    assert decode(encode(message)) == message
+
+
+def test_config_message_rejects_an_unknown_platform():
+    raw = msgpack.unpackb(encode(ConfigMessage("0.1.0", Platform.MACOS)))
+    raw["platform"] = "beos"
+    with pytest.raises(ValueError, match="beos"):
+        decode(msgpack.packb(raw))

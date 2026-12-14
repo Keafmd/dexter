@@ -1,7 +1,7 @@
 import pytest
 from fakes import FakeBackend, Permissions
 
-from dexter_client.session import KeyStatus, ScreenLock, SessionHost
+from dexter_client.legacy.session import KeyStatus, ScreenLock, SessionHost
 
 
 @pytest.fixture

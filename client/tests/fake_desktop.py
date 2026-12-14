@@ -1,0 +1,92 @@
+from collections.abc import Sequence
+from threading import Event
+
+from dexter_client.mouse import ButtonName, drag_path
+from vla_client.screen import MouseCommand, ScreenPoint, WindowInfo
+from vla_protocol import Rect
+
+DISPLAY = Rect(0, 0, 1000, 800)
+
+
+class FakeDesktop:
+    def __init__(self, fail_after_chars: int | None = None) -> None:
+        self.fail_after_chars = fail_after_chars
+        self.events: list[tuple] = []
+        self.held_buttons: list[ButtonName] = []
+        self.held_keys: list[str] = []
+        self.where = ScreenPoint(0, 0)
+
+    def display_rects(self) -> tuple[Rect, ...]:
+        return (DISPLAY,)
+
+    def list_windows(self) -> tuple[WindowInfo, ...]:
+        return ()
+
+    def position(self) -> ScreenPoint:
+        return self.where
+
+    def apply(self, command: MouseCommand) -> None:
+        self.events.append(("apply", command))
+        self.where = command.position
+
+    def move(self, to: ScreenPoint, stopped: Event) -> None:
+        if stopped.is_set():
+            return
+        self.where = to
+        self.events.append(("move", to))
+
+    def click(self, at: ScreenPoint, button: ButtonName, count: int, stopped: Event) -> None:
+        if not 1 <= count <= 3:
+            raise ValueError("count must be between 1 and 3")
+        self.move(at, stopped)
+        for click_state in range(1, count + 1):
+            if stopped.is_set():
+                return
+            self.held_buttons.append(button)
+            self.events.append(("down", button, click_state))
+            self.held_buttons.remove(button)
+            self.events.append(("up", button, click_state))
+
+    def drag(self, start: ScreenPoint, end: ScreenPoint, stopped: Event) -> None:
+        self.move(start, stopped)
+        self.held_buttons.append("left")
+        self.events.append(("down", "left", 1))
+        last = start
+        try:
+            for point in drag_path(start, end):
+                if stopped.is_set():
+                    return
+                self.where = last = point
+                self.events.append(("drag", point))
+                stopped.wait(0.001)
+        finally:
+            self.held_buttons.remove("left")
+            self.events.append(("up", "left", last))
+
+    def type_text(self, text: str, stopped: Event) -> None:
+        for index, character in enumerate(text):
+            if stopped.is_set():
+                return
+            if self.fail_after_chars is not None and index == self.fail_after_chars:
+                raise ValueError(f"cannot type {character!r} at position {index}")
+            self.events.append(("type", character))
+
+    def press_keys(self, keys: Sequence[str], stopped: Event) -> None:
+        pressed: list[str] = []
+        try:
+            for key in keys:
+                if stopped.is_set():
+                    return
+                self.held_keys.append(key)
+                pressed.append(key)
+                self.events.append(("press", key))
+        finally:
+            for key in reversed(pressed):
+                self.held_keys.remove(key)
+                self.events.append(("release", key))
+
+    def release_all(self) -> None:
+        self.held_buttons.clear()
+        self.held_keys.clear()
+
+

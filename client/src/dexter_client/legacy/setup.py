@@ -5,15 +5,13 @@ import signal
 import subprocess
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import keyring
 
-from dexter_client.config import (
-    API_SCHEME,
+from dexter_client.address import ServerAddress
+from dexter_client.legacy.config import (
     DEFAULT_OWN_URL,
     KEYCHAIN_ACCOUNT,
     KEYCHAIN_SERVICE,
@@ -23,7 +21,6 @@ from dexter_client.config import (
     MLX_DEVICE,
     MLX_MIN_MACOS,
     RUNS_HERE,
-    SELF_HOSTED_SCHEMES,
     SERVER_PYTHON,
     SERVER_SOURCE,
     SETUP_FILE,
@@ -32,44 +29,11 @@ from dexter_client.config import (
     UV_VARIABLE,
 )
 from vla_client.session import (
-    EndpointSource,
-    FixedEndpoint,
-    HostedApi,
-    HostedApiEndpoint,
     ProbeResult,
     probe_server,
 )
 
 Probe = Callable[[str, str | None], ProbeResult]
-
-
-@dataclass(frozen=True)
-class ServerAddress:
-
-    url: str
-    key: str | None
-
-    def __post_init__(self) -> None:
-        if not self.url.startswith((*SELF_HOSTED_SCHEMES, API_SCHEME)):
-            raise ValueError(
-                f"The server URL must start with ws://, wss:// or https://, got {self.url!r}. "
-                "Use ws:// or wss:// for your own server and https:// for the hosted API."
-            )
-        if not urlsplit(self.url).hostname:
-            raise ValueError(f"The server URL {self.url!r} names no host.")
-        if self.hosted and not self.key:
-            raise ValueError("A server URL that starts with https:// needs a key. Set DEXTER_API_KEY.")
-
-    @property
-    def hosted(self) -> bool:
-        return self.url.startswith(API_SCHEME)
-
-    def endpoint(self, api: HostedApi | None) -> EndpointSource:
-        if not self.hosted:
-            return FixedEndpoint(self.url, self.key or None)
-        if api is None:
-            raise ValueError("A hosted address needs an API client")
-        return HostedApiEndpoint(api, None)
 
 
 class SavedSetup:
