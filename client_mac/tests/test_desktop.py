@@ -1,0 +1,172 @@
+import threading
+import time
+
+import pytest
+import Quartz
+from mac_events import Recorder, click_state_of, kind_of, point_of
+from pynput.keyboard import Key
+
+from dexter_mac import desktop as desktop_module
+from dexter_mac.config import DRAG_HOLD_S, DRAG_STEP_S
+from vla_client.screen import ButtonName, Desktop, ScreenPoint
+
+LEFT_DOWN, LEFT_UP = Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp
+RIGHT_DOWN, RIGHT_UP = Quartz.kCGEventRightMouseDown, Quartz.kCGEventRightMouseUp
+
+
+@pytest.fixture
+def posted(monkeypatch) -> Recorder:
+    recorder = Recorder()
+    monkeypatch.setattr(desktop_module.Quartz, "CGEventPost", recorder.post)
+    return recorder
+
+
+@pytest.fixture
+def desktop(monkeypatch, posted):
+    class IdleKeyboard:
+        def press(self, key) -> None:
+            return None
+
+        def release(self, key) -> None:
+            return None
+
+    monkeypatch.setattr(desktop_module, "KeyboardController", IdleKeyboard)
+    return desktop_module.MacDesktop()
+
+
+def test_the_mac_desktop_satisfies_the_desktop_contract(desktop):
+    assert isinstance(desktop, Desktop)
+
+
+def test_move_posts_one_moved_event_at_the_point(desktop, posted):
+    desktop.move(ScreenPoint(30, 40), threading.Event())
+    assert [kind_of(event) for event in posted.events] == [Quartz.kCGEventMouseMoved]
+    assert point_of(posted.events[0]) == (30, 40)
+
+
+def test_move_after_cancellation_posts_nothing(desktop, posted):
+    stopped = threading.Event()
+    stopped.set()
+    desktop.move(ScreenPoint(30, 40), stopped)
+    assert posted.events == []
+
+
+@pytest.mark.parametrize("count", [1, 2, 3])
+@pytest.mark.parametrize(
+    ("button", "down", "up"), [("left", LEFT_DOWN, LEFT_UP), ("right", RIGHT_DOWN, RIGHT_UP)]
+)
+def test_click_posts_a_press_and_release_pair_for_each_count_with_its_click_state(
+    desktop, posted, count, button: ButtonName, down, up
+):
+    desktop.click(ScreenPoint(10, 20), button, count, threading.Event())
+    kinds = [kind_of(event) for event in posted.events]
+    assert kinds == [Quartz.kCGEventMouseMoved, *[down, up] * count]
+    states = [click_state_of(event) for event in posted.events[1:]]
+    assert states == [state for state in range(1, count + 1) for _ in range(2)]
+    assert {point_of(event) for event in posted.events} == {(10, 20)}
+    assert not desktop.left_down
+    assert not desktop.right_down
+
+
+@pytest.mark.parametrize("count", [0, 4])
+def test_click_count_outside_the_range_is_refused_before_any_input(desktop, posted, count):
+    with pytest.raises(ValueError, match="count must be between 1 and 3"):
+        desktop.click(ScreenPoint(1, 1), "left", count, threading.Event())
+    assert posted.events == []
+
+
+def test_click_after_cancellation_posts_nothing(desktop, posted):
+    stopped = threading.Event()
+    stopped.set()
+    desktop.click(ScreenPoint(1, 1), "left", 2, stopped)
+    assert posted.events == []
+
+
+def test_cancelling_a_double_click_between_the_pairs_never_leaves_a_pair_half_done(desktop, posted):
+    stopped = threading.Event()
+    posted.after_post = lambda number: stopped.set() if number == 3 else None
+    desktop.click(ScreenPoint(1, 1), "left", 3, stopped)
+    assert [kind_of(event) for event in posted.events] == [Quartz.kCGEventMouseMoved, LEFT_DOWN, LEFT_UP]
+    assert not desktop.left_down
+
+
+def test_a_drag_presses_at_the_start_moves_along_the_path_and_releases_at_the_end(desktop, posted, monkeypatch):
+    monkeypatch.setattr(desktop_module, "DRAG_HOLD_S", 0.0)
+    monkeypatch.setattr(desktop_module, "DRAG_STEP_S", 0.0)
+    desktop.drag(ScreenPoint(0, 0), ScreenPoint(200, 100), threading.Event())
+    kinds = [kind_of(event) for event in posted.events]
+    assert kinds[:2] == [Quartz.kCGEventMouseMoved, LEFT_DOWN]
+    assert set(kinds[2:-1]) == {Quartz.kCGEventLeftMouseDragged}
+    assert kinds[-1] == LEFT_UP
+    assert point_of(posted.events[1]) == (0, 0)
+    assert point_of(posted.events[-1]) == (200, 100)
+    assert click_state_of(posted.events[1]) == click_state_of(posted.events[-1]) == 1
+    assert not desktop.left_down
+
+
+def test_a_drag_cancelled_during_the_hold_releases_at_the_start_and_does_not_wait_it_out(
+    desktop, posted, monkeypatch
+):
+    monkeypatch.setattr(desktop_module, "DRAG_HOLD_S", 30.0)
+    stopped = threading.Event()
+    threading.Timer(0.1, stopped.set).start()
+    began = time.monotonic()
+    desktop.drag(ScreenPoint(5, 6), ScreenPoint(200, 100), stopped)
+    assert time.monotonic() - began < 5
+    assert [kind_of(event) for event in posted.events] == [Quartz.kCGEventMouseMoved, LEFT_DOWN, LEFT_UP]
+    assert point_of(posted.events[-1]) == (5, 6)
+    assert not desktop.left_down
+
+
+def test_a_drag_cancelled_between_steps_releases_at_the_last_posted_point(desktop, posted, monkeypatch):
+    monkeypatch.setattr(desktop_module, "DRAG_HOLD_S", 0.0)
+    monkeypatch.setattr(desktop_module, "DRAG_STEP_S", 30.0)
+    stopped = threading.Event()
+    posted.after_post = lambda number: threading.Timer(0.1, stopped.set).start() if number == 3 else None
+    began = time.monotonic()
+    desktop.drag(ScreenPoint(0, 0), ScreenPoint(200, 100), stopped)
+    assert time.monotonic() - began < 5
+    kinds = [kind_of(event) for event in posted.events]
+    assert kinds == [Quartz.kCGEventMouseMoved, LEFT_DOWN, Quartz.kCGEventLeftMouseDragged, LEFT_UP]
+    assert point_of(posted.events[-1]) == point_of(posted.events[2]) == (10, 5)
+    assert not desktop.left_down
+
+
+def test_a_drag_cancelled_before_it_starts_posts_nothing(desktop, posted):
+    stopped = threading.Event()
+    stopped.set()
+    desktop.drag(ScreenPoint(0, 0), ScreenPoint(10, 10), stopped)
+    assert posted.events == []
+
+
+def test_a_post_that_fails_halfway_through_a_drag_still_releases_the_button(desktop, posted, monkeypatch):
+    monkeypatch.setattr(desktop_module, "DRAG_HOLD_S", 0.0)
+    monkeypatch.setattr(desktop_module, "DRAG_STEP_S", 0.0)
+    posted.fail_on = 4
+    with pytest.raises(RuntimeError, match="post failed"):
+        desktop.drag(ScreenPoint(0, 0), ScreenPoint(200, 100), threading.Event())
+    kinds = [kind_of(event) for event in posted.events]
+    assert kinds[-1] == LEFT_UP
+    assert not desktop.left_down
+
+
+def test_the_drag_waits_are_the_legacy_ones():
+    assert (DRAG_HOLD_S, DRAG_STEP_S) == (0.1, 0.01)
+
+
+def test_press_keys_presses_in_order_and_releases_in_reverse(monkeypatch):
+    log: list = []
+
+    class FakeKeyboard:
+        def press(self, key) -> None:
+            log.append(("press", key))
+
+        def release(self, key) -> None:
+            log.append(("release", key))
+
+    monkeypatch.setattr(desktop_module, "KeyboardController", lambda: FakeKeyboard())
+    desktop = desktop_module.MacDesktop()
+    desktop.press_keys(["cmd", "a"], threading.Event())
+    letter = desktop_module.resolve_key("a")
+    assert log == [("press", Key.cmd), ("press", letter), ("release", letter), ("release", Key.cmd)]
+    assert desktop.held_keys == []

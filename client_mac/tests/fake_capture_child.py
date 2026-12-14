@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from vla_client.mac import RECORD_HEADER, run_child
+from dexter_mac.frames import RECORD_HEADER, run_child
 from vla_client.screen import FrameSlot, ScreenRecordingOff, ScreenStream, StreamEndedBySystem, StreamFrame
 from vla_protocol import Rect
 

@@ -1,0 +1,39 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+from dexter_client.file_lock import FileScreenLock
+from dexter_client.permissions import Permissions
+from dexter_client.platform import MouseWatch, ScreenLock, UserMouseHandler
+from dexter_mac.config import APP_SUPPORT_PARTS
+from dexter_mac.desktop import MacDesktop
+from dexter_mac.frames import SckFrameSource
+from dexter_mac.mouse_watch import MacUserMouse
+from dexter_mac.permissions import MacPermissions
+from vla_client.screen import Desktop, FrameSource
+from vla_protocol import Platform as ProtocolPlatform
+
+
+class MacPlatform:
+    name = ProtocolPlatform.MACOS
+
+    def __init__(self) -> None:
+        self.mac_desktop = MacDesktop()
+
+    def desktop(self) -> Desktop:
+        return self.mac_desktop
+
+    def capture(self) -> FrameSource:
+        return SckFrameSource()
+
+    def watch_mouse(self, callback: UserMouseHandler) -> MouseWatch:
+        watch = MacUserMouse(callback)
+        watch.start()
+        return watch
+
+    def screen_lock(self) -> ScreenLock:
+        return FileScreenLock(Path.home().joinpath(*APP_SUPPORT_PARTS))
+
+    @contextmanager
+    def permissions(self) -> Iterator[Permissions]:
+        yield MacPermissions()

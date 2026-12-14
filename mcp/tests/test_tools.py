@@ -19,10 +19,10 @@ from PIL import Image
 from dexter_client.legacy.config import Settings
 from dexter_client.legacy.player import Report
 from dexter_client.legacy.session import KeyRefusedError
+from dexter_mac.desktop import resolve_key
 from dexter_mcp.config import INSTRUCTIONS, NAMED_KEYS
 from dexter_mcp.tools import TOOL_DEFINITIONS, PointerSpec, SessionTools, build_content
 from mcp import ClientSession, StdioServerParameters
-from vla_client.mac import resolve_key
 from vla_client.screen import CaptureRestart
 from vla_client.session import ActionFailed, EndRule, Phase, Refused, SessionState
 from vla_protocol import Rect

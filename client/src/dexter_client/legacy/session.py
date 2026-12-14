@@ -28,7 +28,8 @@ from dexter_client.legacy.config import (
 from dexter_client.legacy.mouse import MacMouse, RawMouse
 from dexter_client.legacy.player import Player
 from dexter_client.legacy.setup import ServerAddress
-from vla_client.mac import MacDesktop, SckFrameSource
+from dexter_mac.desktop import MacDesktop
+from dexter_mac.frames import SckFrameSource
 from vla_client.screen import WindowInfo
 from vla_client.session import (
     HostedApi,
