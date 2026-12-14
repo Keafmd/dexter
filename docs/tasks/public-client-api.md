@@ -703,5 +703,11 @@ Record the results of the clean installation and live gesture checks from phase 
 - PH11 risk: the free-space check counts an unpacked environment as twice its wheel size. The factor is an estimate until a Windows install measures it.
 - PH11 risk: a killed plugin leaves the Linux and Mac local servers running. Only the Windows job object ends the tree.
 
+- PH4: one teardown order serves close, takeover, permission loss and failed opening: release held input, stop the watch, close `ThinSession`, close permissions, unlock the screen. The watch stops before `ThinSession` closes, as the takeover rule requires.
+- PH4: `Pointer` requires a view. The plugin maps an omitted view to the first display. `SessionHolder` owns reuse, serialized opens and keepalives.
+- PH4 gap: a `ws://` server that refuses the key ends as `SessionEnded`, because `ThinSession` turns the close code into text. Fixed on the integration branch before review.
+- PH5: Windows code is ported from Kevin's branch with fail-fast changes: an unset `LOCALAPPDATA`, a failed wheel-lines query and unexpected lock errors raise.
+- PH7: the real GNOME portal in a headless container answered `CreateSession`, `SelectDevices` and `SelectSources`. `Start` waited for the consent dialog. The takeover lag window of 0.3 seconds is unmeasured until a live run.
+
 ### Deferred (needs user input)
 
