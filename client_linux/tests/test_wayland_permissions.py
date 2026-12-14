@@ -3,7 +3,7 @@ import sys
 import pytest
 from wayland_fakes import FakeBus, MemoryStore, child_command, wl
 
-from dexter_client.permissions import Permission, Permissions
+from dexter_client.permissions import Permission, PermissionMissing, Permissions
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the Wayland backend needs a POSIX system")
 
@@ -51,12 +51,25 @@ def test_a_denial_leaves_both_missing_and_a_repeat_request_opens_no_second_dialo
     bus = FakeBus(responses={"Start": (1, {})})
     platform = platform_with([bus, FakeBus()])
     with platform.permissions() as permissions:
-        permissions.request(Permission.SCREEN_SHARING)
+        with pytest.raises(PermissionMissing, match="user cancelled the start request"):
+            permissions.request(Permission.SCREEN_SHARING)
         assert permissions.missing() == BOTH
-        permissions.request(Permission.REMOTE_CONTROL)
+        with pytest.raises(PermissionMissing, match="user cancelled the start request"):
+            permissions.request(Permission.REMOTE_CONTROL)
         assert permissions.missing() == BOTH
     assert len(bus.requests("Start")) == 1
     assert bus.bus_closed
+
+
+def test_a_grant_without_input_devices_tells_the_user_to_allow_remote_interaction():
+    bus = FakeBus(devices=0)
+    platform = platform_with([bus])
+    with platform.permissions() as permissions:
+        with pytest.raises(PermissionMissing) as caught:
+            permissions.request(Permission.SCREEN_SHARING)
+    assert caught.value.missing == tuple(BOTH)
+    assert "did not grant both keyboard and pointer control" in caught.value.recovery
+    assert "Allow Remote Interaction" in caught.value.recovery
 
 
 def test_a_stored_token_is_tried_once_on_entry_with_no_request_needed():
@@ -77,7 +90,8 @@ def test_a_failed_restore_clears_the_token_and_never_asks_again_in_the_same_atte
     platform = platform_with([bus, FakeBus()], store)
     with platform.permissions() as permissions:
         assert permissions.missing() == BOTH
-        permissions.request(Permission.SCREEN_SHARING)
+        with pytest.raises(PermissionMissing, match="cancelled the start request"):
+            permissions.request(Permission.SCREEN_SHARING)
         assert permissions.missing() == BOTH
     assert store.token is None
     assert len(bus.requests("Start")) == 1

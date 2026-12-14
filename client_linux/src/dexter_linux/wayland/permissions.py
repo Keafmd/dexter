@@ -1,6 +1,6 @@
 from typing import Protocol
 
-from dexter_client.permissions import Permission
+from dexter_client.permissions import Permission, PermissionMissing
 from dexter_linux.wayland.link import Link
 
 SHARING = [Permission.SCREEN_SHARING, Permission.REMOTE_CONTROL]
@@ -8,6 +8,9 @@ SHARING = [Permission.SCREEN_SHARING, Permission.REMOTE_CONTROL]
 
 class Access(Protocol):
     link: Link | None
+    denial: str | None
+
+    def recovery(self) -> str: ...
 
     def restorable(self) -> bool: ...
 
@@ -34,6 +37,8 @@ class WaylandPermissions:
             raise ValueError(f"{permission.value} is not a Wayland permission")
         if not self.attempted:
             self.run_attempt()
+        if self.access.denial is not None:
+            raise PermissionMissing(SHARING, self.access.recovery())
 
     def run_attempt(self) -> None:
         self.attempted = True

@@ -129,9 +129,12 @@ def test_a_denied_prompt_leaves_nothing_open_and_a_new_context_can_try_again():
     queue = [denied, allowed]
     platform = wl("platform").WaylandPlatform(None, bus_factory=lambda: queue.pop(0), child_command=child_command())
     with platform.permissions() as permissions:
-        permissions.request(Permission.SCREEN_SHARING)
+        with pytest.raises(PermissionMissing, match="cancelled the start request"):
+            permissions.request(Permission.SCREEN_SHARING)
         assert permissions.missing()
         assert platform.link is None
+        with pytest.raises(PermissionMissing, match="cancelled the start request"):
+            platform.desktop()
     with platform.permissions() as permissions:
         permissions.request(Permission.SCREEN_SHARING)
         assert permissions.missing() == []
