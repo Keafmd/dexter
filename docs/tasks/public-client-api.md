@@ -698,5 +698,10 @@ Record the results of the clean installation and live gesture checks from phase 
 - PH9: the server lock routes Windows torch and torchvision to the cu128 index through `[tool.uv.sources]` markers. Linux and Mac keep the same versions.
 - PH10: the Codex Mac entry runs the launcher directly, so `run-dexter-mcp-in-data-folder.sh` is gone.
 
+- PH3: `server_command(source, device)` lives in `local_server.py`, because IF5 has no command method. `LocalServer` also takes `poll_s` for tests.
+- PH11: the Windows and Linux hooks run the server with `uv run --frozen --no-sync` from the installed release tree, because `uv tool run --from git+...` ignores the lockfile and needs `git`. The local check runs one real forward pass in the server environment before setup reports working.
+- PH11 risk: the free-space check counts an unpacked environment as twice its wheel size. The factor is an estimate until a Windows install measures it.
+- PH11 risk: a killed plugin leaves the Linux and Mac local servers running. Only the Windows job object ends the tree.
+
 ### Deferred (needs user input)
 
