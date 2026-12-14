@@ -1,5 +1,7 @@
+import hashlib
 import json
 import re
+import shutil
 import subprocess
 import tomllib
 from pathlib import Path
@@ -13,28 +15,32 @@ from mcp import ClientSession, StdioServerParameters
 ROOT = Path(__file__).resolve().parent.parent
 
 PLUGIN = ROOT / "plugin"
+PLUGIN_WINDOWS = ROOT / "plugin-windows"
+MARKETPLACE = ROOT / ".claude-plugin" / "marketplace.json"
+ENTRIES = {"dexter": PLUGIN, "dexter-windows": PLUGIN_WINDOWS}
 
 
 def load(path: Path) -> dict:
     return json.loads(path.read_text())
 
 
-def test_every_manifest_has_the_same_name_and_version():
-    marketplace = load(ROOT / ".claude-plugin" / "marketplace.json")
-    manifests = {
-        "claude plugin": load(PLUGIN / ".claude-plugin" / "plugin.json"),
-        "codex plugin": load(PLUGIN / "plugin.json"),
-        "pi package": load(ROOT / "package.json"),
-    }
-    assert [entry["name"] for entry in marketplace["plugins"]] == [marketplace["name"]]
-    for label, manifest in manifests.items():
-        assert manifest["name"] == marketplace["name"], label
-    assert len({manifest["version"] for manifest in manifests.values()}) == 1
+def test_the_marketplace_lists_both_plugins_with_their_folders():
+    marketplace = load(MARKETPLACE)
+    assert marketplace["name"] == "dexter"
+    entries = {entry["name"]: entry["source"] for entry in marketplace["plugins"]}
+    assert entries == {"dexter": "./plugin", "dexter-windows": "./plugin-windows"}
+    for name, folder in ENTRIES.items():
+        assert (ROOT / entries[name]).resolve() == folder
 
 
-def test_the_marketplace_points_at_the_plugin_folder():
-    source = load(ROOT / ".claude-plugin" / "marketplace.json")["plugins"][0]["source"]
-    assert (ROOT / source).resolve() == PLUGIN
+def test_every_manifest_has_its_entry_name_and_one_shared_version():
+    versions = {load(ROOT / "package.json")["version"]}
+    for name, folder in ENTRIES.items():
+        claude = load(folder / ".claude-plugin" / "plugin.json")
+        codex = load(folder / "plugin.json")
+        assert claude["name"] == codex["name"] == name
+        versions |= {claude["version"], codex["version"]}
+    assert len(versions) == 1
 
 
 def test_the_pi_package_points_at_the_skill():
@@ -43,34 +49,85 @@ def test_the_pi_package_points_at_the_skill():
     assert (ROOT / skills[0] / "plan-with-the-vla" / "SKILL.md").is_file()
 
 
-def test_the_codex_mcp_runs_a_script_inside_the_plugin():
+def test_the_codex_mcp_runs_the_launcher_with_the_data_folder_and_the_plugin_folder():
     server = load(PLUGIN / "mcp.json")["mcpServers"]["dexter"]
     assert server == {
         "type": "stdio",
-        "command": "./bin/run-dexter-mcp-in-data-folder.sh",
-        "cwd": "${PLUGIN_DATA}",
+        "command": "sh",
+        "args": [
+            "${PLUGIN_ROOT}/bin/run-dexter-mcp.sh",
+            "${PLUGIN_DATA}",
+            "${PLUGIN_ROOT}",
+        ],
     }
-    assert (PLUGIN / server["command"]).is_file()
-    assert (PLUGIN / server["command"]).stat().st_mode & 0o111
+    assert (PLUGIN / "bin" / "run-dexter-mcp.sh").is_file()
+    assert not (PLUGIN / "bin" / "run-dexter-mcp-in-data-folder.sh").exists()
+
+
+WINDOWS_FLAGS = ["-NoProfile", "-NonInteractive", "-File"]
+
+
+def test_the_windows_plugin_starts_powershell_with_the_launcher_for_each_host():
+    claude = load(PLUGIN_WINDOWS / ".mcp.json")["mcpServers"]["dexter"]
+    codex = load(PLUGIN_WINDOWS / "mcp.json")["mcpServers"]["dexter"]
+    assert claude == {
+        "command": "powershell.exe",
+        "args": [
+            *WINDOWS_FLAGS,
+            "${CLAUDE_PLUGIN_ROOT}/bin/run-dexter-mcp.ps1",
+            "${CLAUDE_PLUGIN_DATA}",
+            "${CLAUDE_PLUGIN_ROOT}",
+        ],
+    }
+    assert codex == {
+        "type": "stdio",
+        "command": "powershell.exe",
+        "args": [
+            *WINDOWS_FLAGS,
+            "${PLUGIN_ROOT}/bin/run-dexter-mcp.ps1",
+            "${PLUGIN_DATA}",
+            "${PLUGIN_ROOT}",
+        ],
+    }
+    assert (PLUGIN_WINDOWS / "bin" / "run-dexter-mcp.ps1").is_file()
+
+
+def test_both_plugins_ship_the_same_playground_and_skill():
+    assert (PLUGIN_WINDOWS / "playground.html").read_bytes() == (PLUGIN / "playground.html").read_bytes()
+    skill = Path("skills") / "plan-with-the-vla" / "SKILL.md"
+    assert (PLUGIN_WINDOWS / skill).read_bytes() == (PLUGIN / skill).read_bytes()
 
 
 PLUGIN_DIR = ROOT / "plugin"
 LAUNCHER = PLUGIN_DIR / "bin" / "run-dexter-mcp.sh"
+WINDOWS_LAUNCHER = PLUGIN_WINDOWS / "bin" / "run-dexter-mcp.ps1"
 PLAYGROUND = PLUGIN_DIR / "playground.html"
 UV_VERSION_LINE = re.compile(r"^UV_VERSION=(?P<version>\S+)$", re.MULTILINE)
+VERSION_LINE = re.compile(r"^DEXTER_VERSION=(?P<version>\S+)$", re.MULTILINE)
 SOURCE_LINE = re.compile(
-    r'^DEXTER_SOURCE="git\+https://github\.com/Steelman-Labs/dexter@v(?P<version>[^#"]+)#subdirectory=mcp"$',
+    r'^DEXTER_SOURCE="git\+https://github\.com/Steelman-Labs/dexter@v\$DEXTER_VERSION#subdirectory=mcp"$',
     re.MULTILINE,
 )
-CLEAN_MAC_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
+RELEASE_URL_LINE = re.compile(
+    r'^RELEASE_URL="https://github\.com/Steelman-Labs/dexter/releases/download/v\$DEXTER_VERSION"$',
+    re.MULTILINE,
+)
+WINDOWS_VERSION_LINE = re.compile(r"^\$DexterVersion = '(?P<version>[^']+)'$", re.MULTILINE)
+CLEAN_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 FIRST_START_WITHIN_S = 600.0
 TOOLS = ["act", "close", "setup"]
+UV_SHA256 = {
+    "aarch64-apple-darwin": "9e859ab62a9ad9a37ad8f33bb6982fd1529f1d6cd166355b77eb30fec703a5e5",
+    "x86_64-apple-darwin": "3d03adbdd9f943190a6cc21042396d084f5389a2f2fdeea947616ed8f39d90f5",
+    "x86_64-unknown-linux-gnu": "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9",
+    "aarch64-unknown-linux-gnu": "0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e",
+    "x86_64-pc-windows-msvc": "b656d0fee47bfac6d2656743c74131b248aaadcfa7359fa0b0c05b07d8ed576a",
+    "aarch64-pc-windows-msvc": "c01879cbb34ff21add63abe9a3ff44ce164eebf630b559b9a0fc3776604a86b9",
+}
 
 
 def test_the_plugin_starts_its_mcp_through_the_launcher():
-    server = json.loads((ROOT / "plugin" / ".mcp.json").read_text())["mcpServers"][
-        "dexter"
-    ]
+    server = load(PLUGIN / ".mcp.json")["mcpServers"]["dexter"]
     assert server == {
         "command": "sh",
         "args": [
@@ -81,21 +138,28 @@ def test_the_plugin_starts_its_mcp_through_the_launcher():
     }
 
 
-def test_the_launcher_installs_the_release_of_the_plugin_version():
-    launcher_version = SOURCE_LINE.search(LAUNCHER.read_text())["version"]
-    plugin_version = json.loads(
-        (ROOT / "plugin" / ".claude-plugin" / "plugin.json").read_text()
-    )["version"]
-    mcp_version = tomllib.loads((ROOT / "mcp" / "pyproject.toml").read_text())[
-        "project"
-    ]["version"]
-    assert launcher_version == plugin_version == mcp_version
+def test_the_launchers_install_the_release_of_the_plugin_version():
+    plugin_version = load(PLUGIN / ".claude-plugin" / "plugin.json")["version"]
+    mcp_version = tomllib.loads((ROOT / "mcp" / "pyproject.toml").read_text())["project"]["version"]
+    shell_version = VERSION_LINE.search(LAUNCHER.read_text())["version"]
+    windows_version = WINDOWS_VERSION_LINE.search(WINDOWS_LAUNCHER.read_text())["version"]
+    assert shell_version == windows_version == plugin_version == mcp_version
+    assert SOURCE_LINE.search(LAUNCHER.read_text())
+    assert RELEASE_URL_LINE.search(LAUNCHER.read_text())
+
+
+def test_every_launcher_pins_the_uv_download_by_sha256():
+    shell = LAUNCHER.read_text()
+    windows = WINDOWS_LAUNCHER.read_text()
+    for target, sha256 in UV_SHA256.items():
+        text = windows if "windows" in target else shell
+        assert target in text
+        assert sha256 in text
+    assert UV_VERSION_LINE.search(shell)["version"] == re.search(r"^\$UvVersion = '([^']+)'$", windows, re.MULTILINE)[1]
 
 
 def test_the_launcher_refuses_a_missing_data_folder():
-    result = subprocess.run(
-        ["sh", str(LAUNCHER)], capture_output=True, text=True, check=False
-    )
+    result = subprocess.run(["sh", str(LAUNCHER)], capture_output=True, text=True, check=False)
     assert result.returncode != 0
     assert result.stdout == ""
     assert "plugin data folder" in result.stderr
@@ -117,12 +181,22 @@ def test_the_plugin_ships_the_playground_page():
     assert "<title>Dexter-1 playground</title>" in PLAYGROUND.read_text()
 
 
-def fake_open(folder: Path, exit_code: int) -> Path:
+def fake_tools(
+    folder: Path,
+    system: str = "Darwin",
+    machine: str = "arm64",
+    opener: str = "open",
+    exit_code: int = 0,
+    open_seconds: float = 0,
+) -> Path:
     bin_dir = folder / "fake-bin"
     bin_dir.mkdir()
-    opener = bin_dir / "open"
-    opener.write_text(f'#!/bin/sh\necho "$@" >> "{folder}/opened"\nexit {exit_code}\n')
-    opener.chmod(0o755)
+    open_command = bin_dir / opener
+    open_command.write_text(f'#!/bin/sh\nsleep {open_seconds}\necho "$@" >> "{folder}/opened"\nexit {exit_code}\n')
+    open_command.chmod(0o755)
+    uname = bin_dir / "uname"
+    uname.write_text(f'#!/bin/sh\ncase "$1" in -s) echo {system};; -m) echo {machine};; *) exit 1;; esac\n')
+    uname.chmod(0o755)
     return bin_dir
 
 
@@ -130,24 +204,36 @@ def fake_uv(data_dir: Path, folder: Path) -> None:
     uv_dir = data_dir / f"uv-{UV_VERSION_LINE.search(LAUNCHER.read_text())['version']}"
     uv_dir.mkdir(parents=True)
     uv = uv_dir / "uv"
-    uv.write_text(f'#!/bin/sh\necho started >> "{folder}/started"\n')
+    uv.write_text(f'#!/bin/sh\necho "$@" >> "{folder}/started"\n')
     uv.chmod(0o755)
 
 
-def start(data_dir: Path, bin_dir: Path) -> subprocess.CompletedProcess:
-    env = {"HOME": str(data_dir.parent), "PATH": f"{bin_dir}:{CLEAN_MAC_PATH}"}
+def environment(data_dir: Path, bin_dir: Path) -> dict[str, str]:
+    return {"HOME": str(data_dir.parent), "PATH": f"{bin_dir}:{CLEAN_PATH}"}
+
+
+def start(data_dir: Path, bin_dir: Path, launcher: Path = LAUNCHER) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["sh", str(LAUNCHER), str(data_dir), str(PLUGIN_DIR)],
+        ["sh", str(launcher), str(data_dir), str(PLUGIN_DIR)],
         capture_output=True,
         text=True,
         check=False,
-        env=env,
+        env=environment(data_dir, bin_dir),
     )
+
+
+def started(folder: Path) -> list[str]:
+    return (folder / "started").read_text().splitlines()
+
+
+def opened(folder: Path) -> list[str]:
+    path = folder / "opened"
+    return path.read_text().splitlines() if path.exists() else []
 
 
 def test_the_first_start_opens_the_playground_once(tmp_path):
     data_dir = tmp_path / "plugin data"
-    bin_dir = fake_open(tmp_path, exit_code=0)
+    bin_dir = fake_tools(tmp_path)
     fake_uv(data_dir, tmp_path)
     first = start(data_dir, bin_dir)
     second = start(data_dir, bin_dir)
@@ -157,14 +243,15 @@ def test_the_first_start_opens_the_playground_once(tmp_path):
         0,
         "",
     )
-    assert (tmp_path / "opened").read_text().splitlines() == [str(PLAYGROUND)]
+    assert first.stderr == second.stderr == ""
+    assert opened(tmp_path) == [str(PLAYGROUND)]
     assert (data_dir / "playground-opened").exists()
-    assert (tmp_path / "started").read_text().splitlines() == ["started", "started"]
+    assert len(started(tmp_path)) == 2
 
 
-def test_a_failed_open_still_starts_the_mcp_and_tries_again_next_start(tmp_path):
+def test_a_failed_open_reports_the_page_once_and_never_tries_again(tmp_path):
     data_dir = tmp_path / "plugin data"
-    bin_dir = fake_open(tmp_path, exit_code=1)
+    bin_dir = fake_tools(tmp_path, exit_code=1)
     fake_uv(data_dir, tmp_path)
     first = start(data_dir, bin_dir)
     second = start(data_dir, bin_dir)
@@ -174,13 +261,163 @@ def test_a_failed_open_still_starts_the_mcp_and_tries_again_next_start(tmp_path)
         0,
         "",
     )
-    assert "could not open" in first.stderr
-    assert (tmp_path / "opened").read_text().splitlines() == [
-        str(PLAYGROUND),
-        str(PLAYGROUND),
+    assert first.stderr.count(str(PLAYGROUND)) == 1
+    assert second.stderr == ""
+    assert opened(tmp_path) == [str(PLAYGROUND)]
+    assert (data_dir / "playground-opened").exists()
+    assert len(started(tmp_path)) == 2
+
+
+def test_an_existing_marker_from_an_earlier_version_keeps_the_page_closed(tmp_path):
+    data_dir = tmp_path / "plugin data"
+    bin_dir = fake_tools(tmp_path)
+    fake_uv(data_dir, tmp_path)
+    (data_dir / "playground-opened").write_text("")
+    result = start(data_dir, bin_dir)
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+    assert opened(tmp_path) == []
+
+
+def test_an_upgrade_keeps_the_marker_and_the_page_closed(tmp_path):
+    data_dir = tmp_path / "plugin data"
+    bin_dir = fake_tools(tmp_path)
+    fake_uv(data_dir, tmp_path)
+    assert start(data_dir, bin_dir).returncode == 0
+    old_uv = UV_VERSION_LINE.search(LAUNCHER.read_text())["version"]
+    upgraded = tmp_path / "upgraded.sh"
+    text = VERSION_LINE.sub("DEXTER_VERSION=9.9.9", LAUNCHER.read_text())
+    text = UV_VERSION_LINE.sub("UV_VERSION=9.9.8", text)
+    upgraded.write_text(text)
+    (data_dir / "uv-9.9.8").mkdir()
+    shutil.copy(data_dir / f"uv-{old_uv}" / "uv", data_dir / "uv-9.9.8" / "uv")
+    result = start(data_dir, bin_dir, upgraded)
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+    assert opened(tmp_path) == [str(PLAYGROUND)]
+    assert len(started(tmp_path)) == 2
+
+
+def test_simultaneous_first_launches_open_the_playground_once(tmp_path):
+    data_dir = tmp_path / "plugin data"
+    bin_dir = fake_tools(tmp_path, open_seconds=0.5)
+    fake_uv(data_dir, tmp_path)
+    processes = [
+        subprocess.Popen(
+            ["sh", str(LAUNCHER), str(data_dir), str(PLUGIN_DIR)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=environment(data_dir, bin_dir),
+        )
+        for _ in range(8)
     ]
+    results = [process.communicate() for process in processes]
+    assert [process.returncode for process in processes] == [0] * 8
+    assert [out for out, _ in results] == [""] * 8
+    assert opened(tmp_path) == [str(PLAYGROUND)]
+    assert len(started(tmp_path)) == 8
+
+
+def test_a_marker_that_cannot_be_created_stops_the_launcher(tmp_path):
+    data_dir = tmp_path / "plugin data"
+    bin_dir = fake_tools(tmp_path)
+    fake_uv(data_dir, tmp_path)
+    data_dir.chmod(0o500)
+    try:
+        result = start(data_dir, bin_dir)
+    finally:
+        data_dir.chmod(0o700)
+    assert result.returncode != 0
+    assert "playground-opened" in result.stderr
+    assert opened(tmp_path) == []
+    assert not (tmp_path / "started").exists()
+
+
+def test_the_launcher_names_the_windows_plugin_on_windows(tmp_path):
+    data_dir = tmp_path / "plugin data"
+    bin_dir = fake_tools(tmp_path, system="MINGW64_NT-10.0", machine="x86_64")
+    result = start(data_dir, bin_dir)
+    assert result.returncode != 0
+    assert result.stdout == ""
+    assert "dexter-windows@dexter" in result.stderr
+    assert opened(tmp_path) == []
+
+
+@pytest.mark.parametrize("machine", ["x86_64", "aarch64"])
+def test_the_linux_launcher_refuses_while_no_wheel_is_pinned(tmp_path, machine):
+    data_dir = tmp_path / "plugin data"
+    bin_dir = fake_tools(tmp_path, system="Linux", machine=machine, opener="xdg-open")
+    fake_uv(data_dir, tmp_path)
+    result = start(data_dir, bin_dir)
+    assert result.returncode != 0
+    assert result.stdout == ""
+    assert "no Linux wheel is pinned for this release" in result.stderr
+    assert opened(tmp_path) == []
+    assert not (tmp_path / "started").exists()
     assert not (data_dir / "playground-opened").exists()
-    assert (tmp_path / "started").read_text().splitlines() == ["started", "started"]
+
+
+def test_an_unsupported_linux_machine_is_refused_by_name(tmp_path):
+    bin_dir = fake_tools(tmp_path, system="Linux", machine="riscv64")
+    result = start(tmp_path / "plugin data", bin_dir)
+    assert result.returncode != 0
+    assert "riscv64" in result.stderr
+
+
+def pinned_linux_launcher(folder: Path, machine: str, sha256: str) -> tuple[Path, str]:
+    key = "X86_64" if machine == "x86_64" else "AARCH64"
+    wheel_name = f"dexter_linux-0.1.0-py3-none-manylinux_2_39_{machine}.whl"
+    text = LAUNCHER.read_text()
+    text, count = RELEASE_URL_LINE.subn(f'RELEASE_URL="file://{folder}"', text)
+    assert count == 1
+    for field, value in (("NAME", wheel_name), ("SHA256", sha256)):
+        text, count = re.subn(
+            rf'^LINUX_{key}_WHEEL_{field}=""$',
+            f'LINUX_{key}_WHEEL_{field}="{value}"',
+            text,
+            flags=re.MULTILINE,
+        )
+        assert count == 1
+    launcher = folder / "pinned-launcher.sh"
+    launcher.write_text(text)
+    return launcher, wheel_name
+
+
+@pytest.mark.parametrize("machine", ["x86_64", "aarch64"])
+def test_the_linux_launcher_overrides_dexter_linux_with_the_checked_wheel(tmp_path, machine):
+    wheel = b"a wheel"
+    sha256 = hashlib.sha256(wheel).hexdigest()
+    launcher, wheel_name = pinned_linux_launcher(tmp_path, machine, sha256)
+    (tmp_path / wheel_name).write_bytes(wheel)
+    data_dir = tmp_path / "plugin data"
+    bin_dir = fake_tools(tmp_path, system="Linux", machine=machine, opener="xdg-open")
+    fake_uv(data_dir, tmp_path)
+    result = start(data_dir, bin_dir, launcher)
+    assert (result.returncode, result.stdout) == (0, "")
+    assert result.stderr == (f"dexter: downloading {wheel_name} into {data_dir / 'wheels'}, once\n")
+    assert opened(tmp_path) == [str(PLAYGROUND)]
+    (arguments,) = started(tmp_path)
+    overrides = data_dir / "linux-overrides.txt"
+    version = VERSION_LINE.search(LAUNCHER.read_text())["version"]
+    source = f"git+https://github.com/Steelman-Labs/dexter@v{version}#subdirectory=mcp"
+    assert arguments == (f"tool run --python 3.13 --from {source} --overrides {overrides} dexter-mcp")
+    cached = data_dir / "wheels" / wheel_name
+    assert cached.read_bytes() == wheel
+    encoded = str(cached).replace(" ", "%20")
+    assert overrides.read_text() == f"dexter-linux @ file://{encoded}#sha256={sha256}\n"
+
+
+def test_the_linux_launcher_rejects_a_wheel_that_misses_its_pin(tmp_path):
+    launcher, wheel_name = pinned_linux_launcher(tmp_path, "x86_64", "0" * 64)
+    (tmp_path / wheel_name).write_bytes(b"another wheel")
+    data_dir = tmp_path / "plugin data"
+    bin_dir = fake_tools(tmp_path, system="Linux", machine="x86_64", opener="xdg-open")
+    fake_uv(data_dir, tmp_path)
+    result = start(data_dir, bin_dir, launcher)
+    assert result.returncode != 0
+    assert result.stdout == ""
+    assert "does not match its pinned sha256" in result.stderr
+    assert not (data_dir / "wheels" / wheel_name).exists()
+    assert not (tmp_path / "started").exists()
 
 
 def launcher_for_this_commit(folder: Path) -> Path:
@@ -201,13 +438,9 @@ def launcher_for_this_commit(folder: Path) -> Path:
     return launcher
 
 
-async def tools_from(
-    launcher: Path, data_dir: Path, home: Path, bin_dir: Path
-) -> list[str]:
-    env = {"HOME": str(home), "PATH": f"{bin_dir}:{CLEAN_MAC_PATH}"}
-    params = StdioServerParameters(
-        command="sh", args=[str(launcher), str(data_dir), str(PLUGIN_DIR)], env=env
-    )
+async def tools_from(launcher: Path, data_dir: Path, home: Path, bin_dir: Path) -> list[str]:
+    env = {"HOME": str(home), "PATH": f"{bin_dir}:{CLEAN_PATH}"}
+    params = StdioServerParameters(command="sh", args=[str(launcher), str(data_dir), str(PLUGIN_DIR)], env=env)
     async with stdio_client(params) as (read_stream, write_stream):
         async with ClientSession(read_stream, write_stream) as client:
             with anyio.fail_after(FIRST_START_WITHIN_S):
@@ -222,7 +455,7 @@ def test_on_a_mac_with_no_uv_and_no_python_the_launcher_starts_the_mcp(tmp_path)
     home.mkdir()
     data_dir = tmp_path / "plugin data"
     launcher = launcher_for_this_commit(tmp_path)
-    bin_dir = fake_open(tmp_path, exit_code=0)
+    bin_dir = fake_tools(tmp_path)
     assert anyio.run(tools_from, launcher, data_dir, home, bin_dir) == TOOLS
     uv_folder = f"uv-{UV_VERSION_LINE.search(LAUNCHER.read_text())['version']}"
     assert sorted(path.name for path in data_dir.iterdir()) == [
@@ -230,3 +463,36 @@ def test_on_a_mac_with_no_uv_and_no_python_the_launcher_starts_the_mcp(tmp_path)
         uv_folder,
     ]
     assert anyio.run(tools_from, launcher, data_dir, home, bin_dir) == TOOLS
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("platform", ["linux/amd64", "linux/arm64"])
+def test_on_ubuntu_the_launcher_refuses_while_no_wheel_is_pinned(tmp_path, platform):
+    if shutil.which("docker") is None:
+        pytest.skip("docker is not installed")
+    result = subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--platform",
+            platform,
+            "-v",
+            f"{LAUNCHER.parent}:/launcher:ro",
+            "-v",
+            f"{PLUGIN_DIR}:/plugin:ro",
+            "ubuntu:24.04",
+            "sh",
+            "/launcher/run-dexter-mcp.sh",
+            "/tmp/data",
+            "/plugin",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert result.stdout == ""
+    assert "no Linux wheel is pinned for this release" in result.stderr

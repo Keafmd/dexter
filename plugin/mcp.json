@@ -3,8 +3,12 @@
   "mcpServers": {
     "dexter": {
       "type": "stdio",
-      "command": "./bin/run-dexter-mcp-in-data-folder.sh",
-      "cwd": "${PLUGIN_DATA}"
+      "command": "sh",
+      "args": [
+        "${PLUGIN_ROOT}/bin/run-dexter-mcp.sh",
+        "${PLUGIN_DATA}",
+        "${PLUGIN_ROOT}"
+      ]
     }
   }
 }

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "dexter": {
+      "type": "stdio",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-NonInteractive",
+        "-File",
+        "${PLUGIN_ROOT}/bin/run-dexter-mcp.ps1",
+        "${PLUGIN_DATA}",
+        "${PLUGIN_ROOT}"
+      ]
+    }
+  }
+}

@@ -3,11 +3,37 @@ set -eu
 
 UV_VERSION=0.13.13
 PYTHON_VERSION=3.13
-DEXTER_SOURCE="git+https://github.com/Steelman-Labs/dexter@v0.1.0#subdirectory=mcp"
+DEXTER_VERSION=0.1.0
+DEXTER_SOURCE="git+https://github.com/Steelman-Labs/dexter@v$DEXTER_VERSION#subdirectory=mcp"
+RELEASE_URL="https://github.com/Steelman-Labs/dexter/releases/download/v$DEXTER_VERSION"
+LINUX_X86_64_WHEEL_NAME=""
+LINUX_X86_64_WHEEL_SHA256=""
+LINUX_AARCH64_WHEEL_NAME=""
+LINUX_AARCH64_WHEEL_SHA256=""
 
 fail() {
     echo "dexter: $1" >&2
     exit 1
+}
+
+download() {
+    if command -v curl >/dev/null 2>&1; then
+        curl --fail --silent --show-error --location --output "$2" "$1" >&2
+    elif command -v wget >/dev/null 2>&1; then
+        wget --quiet --output-document "$2" "$1" >&2
+    else
+        fail "neither curl nor wget is installed, install one of them"
+    fi
+}
+
+check_sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        echo "$2  $1" | sha256sum -c - >/dev/null 2>&1
+    elif command -v shasum >/dev/null 2>&1; then
+        echo "$2  $1" | shasum -a 256 -c - >/dev/null 2>&1
+    else
+        fail "neither sha256sum nor shasum is installed, install one of them"
+    fi
 }
 
 [ $# -eq 2 ] || fail "usage: run-dexter-mcp.sh <plugin data folder> <plugin folder>"
@@ -16,6 +42,8 @@ fail() {
 data_dir=$1
 plugin_dir=$2
 
+linux=0
+opener=open
 case "$(uname -s)-$(uname -m)" in
     Darwin-arm64)
         target=aarch64-apple-darwin
@@ -25,19 +53,33 @@ case "$(uname -s)-$(uname -m)" in
         target=x86_64-apple-darwin
         sha256=3d03adbdd9f943190a6cc21042396d084f5389a2f2fdeea947616ed8f39d90f5
         ;;
+    Linux-x86_64)
+        linux=1
+        opener=xdg-open
+        target=x86_64-unknown-linux-gnu
+        sha256=f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9
+        wheel_name=$LINUX_X86_64_WHEEL_NAME
+        wheel_sha256=$LINUX_X86_64_WHEEL_SHA256
+        ;;
+    Linux-aarch64)
+        linux=1
+        opener=xdg-open
+        target=aarch64-unknown-linux-gnu
+        sha256=0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e
+        wheel_name=$LINUX_AARCH64_WHEEL_NAME
+        wheel_sha256=$LINUX_AARCH64_WHEEL_SHA256
+        ;;
+    MINGW*|MSYS*|CYGWIN*)
+        fail "this plugin is for macOS and Linux, install dexter-windows@dexter on Windows"
+        ;;
     *)
-        fail "Dexter-1 runs on macOS only, and this machine is $(uname -s) $(uname -m)"
+        fail "Dexter-1 runs on macOS and Linux x86_64 or aarch64, and this machine is $(uname -s) $(uname -m)"
         ;;
 esac
 
-playground_marker="$data_dir/playground-opened"
-
-if [ ! -e "$playground_marker" ]; then
-    mkdir -p "$data_dir"
-    if open "$plugin_dir/playground.html" >&2; then
-        touch "$playground_marker"
-    else
-        echo "dexter: could not open $plugin_dir/playground.html in the browser, the next start tries again" >&2
+if [ "$linux" -eq 1 ]; then
+    if [ -z "$wheel_name" ] || [ -z "$wheel_sha256" ]; then
+        fail "no Linux wheel is pinned for this release, Dexter $DEXTER_VERSION cannot start on Linux"
     fi
 fi
 
@@ -50,10 +92,9 @@ if [ ! -x "$uv" ]; then
     work_dir=$(mktemp -d "$data_dir/uv-download.XXXXXX")
     trap 'rm -rf "$work_dir"' EXIT
     archive="$work_dir/uv.tar.gz"
-    curl --fail --silent --show-error --location --output "$archive" \
-        "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-$target.tar.gz" >&2 \
+    download "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-$target.tar.gz" "$archive" \
         || fail "could not download uv $UV_VERSION from GitHub"
-    echo "$sha256  $archive" | shasum -a 256 -c - >&2 \
+    check_sha256 "$archive" "$sha256" \
         || fail "the uv download does not match its pinned sha256"
     tar -xzf "$archive" -C "$work_dir" >&2 || fail "could not unpack the uv download"
     mv -f "$work_dir/uv-$target/uv" "$uv" || fail "could not move uv into $uv_dir"
@@ -61,5 +102,47 @@ if [ ! -x "$uv" ]; then
     trap - EXIT
 fi
 
+if [ "$linux" -eq 1 ]; then
+    wheel_dir="$data_dir/wheels"
+    wheel="$wheel_dir/$wheel_name"
+    case "$wheel" in
+        *[%#?]*) fail "the plugin data folder path holds a %, # or ? character: $data_dir" ;;
+    esac
+    if [ ! -f "$wheel" ]; then
+        echo "dexter: downloading $wheel_name into $wheel_dir, once" >&2
+        mkdir -p "$wheel_dir"
+        partial=$(mktemp "$wheel_dir/download.XXXXXX")
+        trap 'rm -f "$partial"' EXIT
+        download "$RELEASE_URL/$wheel_name" "$partial" \
+            || fail "could not download $RELEASE_URL/$wheel_name"
+        mv -f "$partial" "$wheel"
+        trap - EXIT
+    fi
+    if ! check_sha256 "$wheel" "$wheel_sha256"; then
+        rm -f "$wheel"
+        fail "the download of $wheel_name does not match its pinned sha256"
+    fi
+    overrides="$data_dir/linux-overrides.txt"
+    overrides_partial=$(mktemp "$data_dir/linux-overrides.XXXXXX")
+    printf 'dexter-linux @ file://%s#sha256=%s\n' "$(printf %s "$wheel" | sed 's/ /%20/g')" "$wheel_sha256" > "$overrides_partial"
+    mv -f "$overrides_partial" "$overrides"
+fi
+
+playground="$plugin_dir/playground.html"
+playground_marker="$data_dir/playground-opened"
+mkdir -p "$data_dir"
+if (set -C; : > "$playground_marker") 2>/dev/null; then
+    if command -v "$opener" >/dev/null 2>&1 && "$opener" "$playground" >&2 </dev/null; then
+        :
+    else
+        echo "dexter: could not open the browser, the Dexter-1 playground page is at $playground" >&2
+    fi
+elif [ ! -e "$playground_marker" ]; then
+    fail "could not create $playground_marker"
+fi
+
 export UV_PYTHON_PREFERENCE=only-managed
+if [ "$linux" -eq 1 ]; then
+    exec "$uv" tool run --python "$PYTHON_VERSION" --from "$DEXTER_SOURCE" --overrides "$overrides" dexter-mcp
+fi
 exec "$uv" tool run --python "$PYTHON_VERSION" --from "$DEXTER_SOURCE" dexter-mcp
