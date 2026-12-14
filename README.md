@@ -142,6 +142,8 @@ with connect(MacPlatform(), address) as session:
 - When the user moves the mouse during a step, the session ends with `UserTookControl`. When Dexter can no longer watch the user's mouse, it ends with `TakeoverLost`. Open a new session to go on.
 - Only one session holds the screen at a time. A second one raises `ScreenBusy`.
 - A missing system permission raises `PermissionMissing` with what is missing and how to grant it.
+- Every error the client raises is a `SessionError`, so `except SessionError` catches `ScreenBusy`, `PermissionMissing`, `KeyRefused`, `UserTookControl` and `TakeoverLost`.
+- One platform instance serves one session at a time. `connect` drives it in order: it takes the screen lock, enters `permissions()`, then asks for `desktop()`, `capture()` and `watch_mouse()`. A custom caller that skips `permissions()` gets a `RuntimeError`.
 
 ## Development
 
