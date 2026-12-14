@@ -123,7 +123,7 @@ def patched_launcher(
     assert count == 1
     for package in PACKAGES:
         digest = "" if package == unpinned else sha256(wheels[wheel_name(package, version)])
-        text, count = re.subn(rf"^(    '{package}'\s+= )''$", rf"\g<1>'{digest}'", text, flags=re.MULTILINE)
+        text, count = re.subn(rf"^(    '{package}'\s+= )'[0-9A-Fa-f]*'$", rf"\g<1>'{digest}'", text, flags=re.MULTILINE)
         assert count == 1, package
     text = text.replace(f"$DexterVersion = '{original_version}'", f"$DexterVersion = '{version}'")
     if uv_version:
