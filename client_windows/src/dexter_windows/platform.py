@@ -1,9 +1,9 @@
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 
 from dexter_client.permissions import Permissions
-from dexter_client.platform import MouseWatch, ScreenLock
+from dexter_client.platform import MouseWatch, ScreenLock, UserMouseHandler, WatchFailureHandler
 from dexter_windows.config import lock_directory
 from dexter_windows.permissions import WindowsPermissions
 from vla_client.screen import Desktop, FrameSource
@@ -25,8 +25,8 @@ class WindowsPlatform:
     def capture(self) -> FrameSource:
         return WgcFrameSource()
 
-    def watch_mouse(self, callback: Callable[[float], None]) -> MouseWatch:
-        watch = WindowsUserMouse(callback)
+    def watch_mouse(self, callback: UserMouseHandler, on_failure: WatchFailureHandler) -> MouseWatch:
+        watch = WindowsUserMouse(callback, on_failure)
         watch.start()
         return watch
 

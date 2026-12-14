@@ -30,7 +30,7 @@ from dexter_client.config import (
     READY_POLL_S,
     STOP_WITHIN_S,
 )
-from dexter_client.errors import Cancelled, NotReady, SessionEnded, UserTookControl
+from dexter_client.errors import Cancelled, NotReady, SessionEnded, TakeoverLost, UserTookControl
 from dexter_client.events import BatchResult, BatchStatus, Report
 from dexter_client.frame import Frame, ImageLimits, make_frame
 from dexter_client.mouse import ButtonName
@@ -155,7 +155,7 @@ class DexterSession:
         self.resources.add("session access", self.close_thin)
         self.resources.add("mouse watch", self.stop_watch)
         self.resources.add("held input", self.release_input)
-        self.watch = self.platform.watch_mouse(self.user_mouse)
+        self.watch = self.platform.watch_mouse(self.user_mouse, self.watch_failed)
         api = None if not address.hosted else KeyWatchingApi(address.url, address.key, self.note_refusal)
         self.thin = make_thin_session(self.platform, address, self.desktop, self.platform.capture(), api)
         self.thin.open()
@@ -243,6 +243,9 @@ class DexterSession:
             self.took_control = True
         self.end_by(UserTookControl(SessionState(Phase.CLOSED, TOOK_CONTROL_TEXT)))
 
+    def watch_failed(self, cause: Exception) -> None:
+        self.end_by(TakeoverLost(cause))
+
     def end_by(self, error: Exception) -> None:
         with self.guard:
             if self.ending:
@@ -251,7 +254,7 @@ class DexterSession:
             self.reason = error
             if isinstance(error, UserTookControl):
                 self.client_state = error.state
-            elif isinstance(error, PermissionMissing):
+            elif isinstance(error, (TakeoverLost, PermissionMissing)):
                 self.client_state = SessionState(Phase.FAILED, str(error))
         player = self.player
         if player is not None:

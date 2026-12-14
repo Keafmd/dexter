@@ -50,7 +50,7 @@ def test_the_screen_lock_is_the_shared_linux_lock(monkeypatch, tmp_path):
 @pytest.mark.parametrize("operation", ["desktop", "capture", "watch"])
 def test_every_operation_before_approval_raises_permission_missing(operation):
     platform, bus = make()
-    attempt = (lambda: platform.watch_mouse(lambda at: None)) if operation == "watch" else getattr(platform, operation)
+    attempt = (lambda: platform.watch_mouse(lambda at: None, lambda error: None)) if operation == "watch" else getattr(platform, operation)
     with platform.permissions(), pytest.raises(PermissionMissing) as caught:
         attempt()
     assert caught.value.missing == (Permission.SCREEN_SHARING, Permission.REMOTE_CONTROL)
@@ -72,7 +72,7 @@ def test_opening_runs_permissions_then_the_child_and_watcher_then_capture(monkey
         permissions.request(Permission.SCREEN_SHARING)
         events.append("approved")
         assert "child started" not in events
-        watch = platform.watch_mouse(lambda at: None)
+        watch = platform.watch_mouse(lambda at: None, lambda error: None)
         events.append("watching")
         source = platform.capture()
         source.start(DISPLAY)
@@ -93,7 +93,7 @@ def test_capture_and_the_watcher_share_one_child(monkeypatch):
     platform, _ = make()
     with platform.permissions() as permissions:
         permissions.request(Permission.SCREEN_SHARING)
-        watch = platform.watch_mouse(lambda at: None)
+        watch = platform.watch_mouse(lambda at: None, lambda error: None)
         platform.capture().start(DISPLAY)
         watch.stop()
     assert len(started) == 1
@@ -103,7 +103,7 @@ def test_leaving_the_context_stops_the_child_and_the_portal_session():
     platform, bus = make()
     with platform.permissions() as permissions:
         permissions.request(Permission.SCREEN_SHARING)
-        watch = platform.watch_mouse(lambda at: None)
+        watch = platform.watch_mouse(lambda at: None, lambda error: None)
         child = platform.link.child
     assert child.process.poll() is not None
     assert bus.names().count("Close") == 1

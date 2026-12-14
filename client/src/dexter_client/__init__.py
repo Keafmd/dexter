@@ -36,6 +36,7 @@ from dexter_client.errors import (
     SessionEnded,
     SessionError,
     StaleFrame,
+    TakeoverLost,
     UserTookControl,
 )
 from dexter_client.events import (
@@ -120,6 +121,7 @@ __all__ = [
     "StepStatus",
     "StepsNotPlayed",
     "Type",
+    "TakeoverLost",
     "UserTookControl",
     "Wait",
     "check_hosted_key",

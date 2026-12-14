@@ -4,7 +4,7 @@ from pathlib import Path
 
 from dexter_client.file_lock import FileScreenLock
 from dexter_client.permissions import Permissions
-from dexter_client.platform import MouseWatch, ScreenLock, UserMouseHandler
+from dexter_client.platform import MouseWatch, ScreenLock, UserMouseHandler, WatchFailureHandler
 from dexter_mac.config import APP_SUPPORT_PARTS
 from dexter_mac.desktop import MacDesktop
 from dexter_mac.frames import SckFrameSource
@@ -26,8 +26,8 @@ class MacPlatform:
     def capture(self) -> FrameSource:
         return SckFrameSource()
 
-    def watch_mouse(self, callback: UserMouseHandler) -> MouseWatch:
-        watch = MacUserMouse(callback)
+    def watch_mouse(self, callback: UserMouseHandler, on_failure: WatchFailureHandler) -> MouseWatch:
+        watch = MacUserMouse(callback, on_failure)
         watch.start()
         return watch
 

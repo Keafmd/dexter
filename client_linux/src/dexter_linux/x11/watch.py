@@ -9,7 +9,7 @@ from Xlib import error
 from Xlib.ext import ge, xinput
 from Xlib.protocol import rq
 
-from dexter_client.platform import UserMouseHandler
+from dexter_client.platform import UserMouseHandler, WatchFailureHandler
 from dexter_linux.x11.display import XINPUT_EXTENSION, XINPUT_VERSION, has_required_xinput, open_display
 
 log = logging.getLogger(__name__)
@@ -57,8 +57,9 @@ def select_raw_events(display: xdisplay.Display) -> None:
 
 class X11MouseWatch:
 
-    def __init__(self, callback: UserMouseHandler) -> None:
+    def __init__(self, callback: UserMouseHandler, on_failure: WatchFailureHandler) -> None:
         self.callback = callback
+        self.on_failure = on_failure
         self.display: xdisplay.Display | None = None
         self.xtest_ids: frozenset[int] = frozenset()
         self.thread: threading.Thread | None = None
@@ -98,7 +99,14 @@ class X11MouseWatch:
             self.watch()
         except Exception as failure:
             log.exception("the mouse watch failed")
+            self.fail(failure)
+
+    def fail(self, failure: Exception) -> None:
+        with self.guard:
+            if self.stopped or self.failure is not None:
+                return
             self.failure = failure
+        self.on_failure(failure)
 
     def watch(self) -> None:
         display = self.display
@@ -128,5 +136,3 @@ class X11MouseWatch:
         self.display.close()
         os.close(self.wake_read)
         os.close(self.wake_write)
-        if self.failure is not None:
-            raise RuntimeError(f"the mouse watch failed: {self.failure}") from self.failure

@@ -28,8 +28,10 @@ TAP_DISABLED_EVENTS = (
 
 
 class MacUserMouse:
-    def __init__(self, on_user_mouse: Callable[[float], None]) -> None:
+    def __init__(self, on_user_mouse: Callable[[float], None], on_failure: Callable[[Exception], None]) -> None:
         self.on_user_mouse = on_user_mouse
+        self.on_failure = on_failure
+        self.failed = False
         self.own_pid = os.getpid()
         self.ready = threading.Event()
         self.lock = threading.Lock()
@@ -72,13 +74,28 @@ class MacUserMouse:
         if stopped:
             close_tap(tap, loop)
             return
-        Quartz.CFRunLoopRun()
+        try:
+            Quartz.CFRunLoopRun()
+        except Exception as error:  # noqa: BLE001
+            self.fail(error)
+            return
+        self.fail(RuntimeError("the macOS event tap run loop ended"))
+
+    def fail(self, error: Exception) -> None:
+        with self.lock:
+            if self.stopped or self.failed:
+                return
+            self.failed = True
+        self.on_failure(error)
 
     def seen(self, proxy, event_type: int, event, refcon):
-        if event_type in TAP_DISABLED_EVENTS:
-            Quartz.CGEventTapEnable(self.tap, True)
-        elif Quartz.CGEventGetIntegerValueField(event, Quartz.kCGEventSourceUnixProcessID) != self.own_pid:
-            self.on_user_mouse(time.monotonic())
+        try:
+            if event_type in TAP_DISABLED_EVENTS:
+                Quartz.CGEventTapEnable(self.tap, True)
+            elif Quartz.CGEventGetIntegerValueField(event, Quartz.kCGEventSourceUnixProcessID) != self.own_pid:
+                self.on_user_mouse(time.monotonic())
+        except Exception as error:  # noqa: BLE001
+            self.fail(error)
         return event
 
     def stop(self) -> None:

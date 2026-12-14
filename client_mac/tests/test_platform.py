@@ -55,8 +55,8 @@ def test_the_mouse_watch_starts_on_the_callback_and_is_returned_running(monkeypa
     log: list = []
 
     class FakeWatch:
-        def __init__(self, callback) -> None:
-            log.append(("made", callback))
+        def __init__(self, callback, on_failure) -> None:
+            log.append(("made", callback, on_failure))
 
         def start(self) -> None:
             log.append("started")
@@ -69,8 +69,11 @@ def test_the_mouse_watch_starts_on_the_callback_and_is_returned_running(monkeypa
     def callback(at: float) -> None:
         return None
 
-    watch = mac.watch_mouse(callback)
-    assert log == [("made", callback), "started"]
+    def on_failure(error: Exception) -> None:
+        return None
+
+    watch = mac.watch_mouse(callback, on_failure)
+    assert log == [("made", callback, on_failure), "started"]
     watch.stop()
     assert log[-1] == "stopped"
 
