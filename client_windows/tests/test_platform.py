@@ -43,5 +43,7 @@ def test_the_screen_lock_lives_under_the_local_app_data_folder(local_app_data):
 
 
 def test_the_mouse_watch_starts_and_stops(local_app_data):
-    watch = WindowsPlatform().watch_mouse(lambda _at: None)
+    failures: list[Exception] = []
+    watch = WindowsPlatform().watch_mouse(lambda _at: None, failures.append)
     watch.stop()
+    assert failures == []

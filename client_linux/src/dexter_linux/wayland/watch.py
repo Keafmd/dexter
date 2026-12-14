@@ -92,9 +92,18 @@ class CursorSource(Protocol):
 
 
 class WaylandWatch:
-    def __init__(self, source: CursorSource, callback: Callable[[float], None]) -> None:
+    def __init__(
+        self,
+        source: CursorSource,
+        callback: Callable[[float], None],
+        on_failure: Callable[[Exception], None],
+    ) -> None:
         self.source = source
         self.callback = callback
+        self.on_failure = on_failure
+        self.guard = threading.Lock()
+        self.stopped = False
+        self.failed = False
         self.judge = CursorJudge(source.sent)
         self.halt = threading.Event()
         self.thread = threading.Thread(target=self.run, name="wayland-cursor-watch", daemon=True)
@@ -118,7 +127,16 @@ class WaylandWatch:
             while not self.halt.wait(config.CURSOR_POLL_S):
                 self.step(self.source.observe())
         except Exception as error:  # noqa: BLE001
-            self.source.fail(TrackingLost(f"cursor tracking stopped: {error}"))
+            lost = TrackingLost(f"cursor tracking stopped: {error}")
+            self.source.fail(lost)
+            self.report(lost)
+
+    def report(self, error: Exception) -> None:
+        with self.guard:
+            if self.stopped or self.failed:
+                return
+            self.failed = True
+        self.on_failure(error)
 
     def step(self, observation: Observation) -> None:
         verdict = self.judge.judge(observation)
@@ -133,6 +151,8 @@ class WaylandWatch:
             self.callback(observation.at)
 
     def stop(self) -> None:
+        with self.guard:
+            self.stopped = True
         self.halt.set()
         if self.thread.is_alive():
             self.thread.join(config.CHILD_STOP_WAIT_S)

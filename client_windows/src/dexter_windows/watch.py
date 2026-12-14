@@ -13,8 +13,10 @@ def from_user(extra_info: int) -> bool:
 
 
 class WindowsUserMouse:
-    def __init__(self, on_user_mouse: Callable[[float], None]) -> None:
+    def __init__(self, on_user_mouse: Callable[[float], None], on_failure: Callable[[Exception], None]) -> None:
         self.on_user_mouse = on_user_mouse
+        self.on_failure = on_failure
+        self.failed = False
         self.ready = threading.Event()
         self.lock = threading.Lock()
         self.hook: int | None = None
@@ -43,15 +45,33 @@ class WindowsUserMouse:
             self.thread_id = win32.kernel32.GetCurrentThreadId()
             self.hook = hook or None
             self.error = None if hook else str(win32.last_error("SetWindowsHookExW"))
-            stopped = self.stopped
         self.ready.set()
         if not hook:
             return
         try:
-            while not stopped and win32.user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
-                pass
+            self.pump(message)
+        except Exception as error:  # noqa: BLE001
+            self.fail(error)
         finally:
             win32.user32.UnhookWindowsHookEx(hook)
+
+    def pump(self, message: wintypes.MSG) -> None:
+        with self.lock:
+            stopped = self.stopped
+        while not stopped:
+            result = win32.user32.GetMessageW(ctypes.byref(message), None, 0, 0)
+            if result == -1:
+                raise win32.last_error("GetMessageW")
+            if result == 0:
+                break
+        self.fail(RuntimeError("the Windows message loop of the mouse hook ended"))
+
+    def fail(self, error: Exception) -> None:
+        with self.lock:
+            if self.stopped or self.failed:
+                return
+            self.failed = True
+        self.on_failure(error)
 
     def seen(self, code: int, kind: int, data: int) -> int:
         try:
@@ -59,6 +79,8 @@ class WindowsUserMouse:
                 event = ctypes.cast(data, ctypes.POINTER(win32.MSLLHOOKSTRUCT)).contents
                 if from_user(event.dwExtraInfo):
                     self.on_user_mouse(time.monotonic())
+        except Exception as error:  # noqa: BLE001
+            self.fail(error)
         finally:
             result = win32.user32.CallNextHookEx(None, code, kind, data)
         return result

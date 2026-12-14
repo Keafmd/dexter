@@ -9,6 +9,7 @@ __all__ = [
     "SessionEnded",
     "SessionError",
     "StaleFrame",
+    "TakeoverLost",
     "UserTookControl",
 ]
 
@@ -57,3 +58,10 @@ class SessionEnded(SessionError):
 
 class UserTookControl(SessionEnded):
     pass
+
+
+class TakeoverLost(SessionError):
+
+    def __init__(self, cause: Exception) -> None:
+        self.cause = cause
+        super().__init__(f"Dexter can no longer see the user's mouse, so it stopped: {cause}")

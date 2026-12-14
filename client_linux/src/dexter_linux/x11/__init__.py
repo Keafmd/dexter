@@ -4,7 +4,7 @@ from contextlib import contextmanager
 
 from dexter_client.file_lock import FileScreenLock
 from dexter_client.permissions import Permissions
-from dexter_client.platform import MouseWatch, UserMouseHandler
+from dexter_client.platform import MouseWatch, UserMouseHandler, WatchFailureHandler
 from dexter_linux.lock import screen_lock
 from vla_client.screen import Desktop, FrameSource
 from vla_protocol import Platform as ProtocolPlatform
@@ -28,8 +28,8 @@ class X11Platform:
     def capture(self) -> FrameSource:
         return backend("capture").x11_frame_source()
 
-    def watch_mouse(self, callback: UserMouseHandler) -> MouseWatch:
-        watch = backend("watch").X11MouseWatch(callback)
+    def watch_mouse(self, callback: UserMouseHandler, on_failure: WatchFailureHandler) -> MouseWatch:
+        watch = backend("watch").X11MouseWatch(callback, on_failure)
         watch.start()
         return watch
 

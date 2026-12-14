@@ -43,7 +43,7 @@ class FakePlatform:
     def capture(self):
         raise NotImplementedError
 
-    def watch_mouse(self, callback) -> MouseWatch:
+    def watch_mouse(self, callback, on_failure) -> MouseWatch:
         return NoWatch()
 
     def screen_lock(self) -> ScreenLock:

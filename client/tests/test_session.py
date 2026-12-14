@@ -35,8 +35,10 @@ from dexter_client import (
     StaleFrame,
     StepsNotPlayed,
     StepStatus,
+    TakeoverLost,
     Type,
     UserTookControl,
+    Wait,
     connect,
     open_session,
 )
@@ -557,6 +559,63 @@ def test_a_second_of_user_mouse_takes_control_stops_the_drag_and_releases_in_ord
         session.submit([Type("x")])
     result = session.close()
     assert isinstance(result.reason, UserTookControl)
+
+
+def test_a_watch_failure_during_a_drag_ends_the_session_with_takeover_lost_and_releases_in_order(
+    fake_platform, thin_factory, local_address, ready
+):
+    session = open_session(fake_platform, local_address)
+    batch = drag_batch(session, fake_platform.fake_desktop)
+    cause = RuntimeError("the hook died")
+    fake_platform.watches[0].fail(cause)
+    final = waited(batch)
+    assert final.status is BatchStatus.ENDED
+    assert isinstance(final.error, TakeoverLost)
+    assert final.error.cause is cause
+    assert [step.id for step in final.pending] == ["s2"]
+    assert wait_until(lambda: not fake_platform.lock_state.held)
+    assert fake_platform.order[-6:] == ["drag_end", *TEARDOWN]
+    assert fake_platform.fake_desktop.held_buttons == []
+    assert final.results[0].status is StepStatus.STOPPED
+    assert not [call for call in thin_factory.made[0].calls if call.startswith("type:")]
+    assert session.error is final.error
+    assert "the hook died" in session.state().detail
+    events = session.report(0).events
+    assert Ended(final.error) in events
+    assert StepsNotPlayed(("s2",)) in events
+    with pytest.raises(TakeoverLost):
+        session.click(ScreenPoint(1, 1))
+    with pytest.raises(TakeoverLost):
+        session.submit([Type("x")])
+    assert isinstance(session.close().reason, TakeoverLost)
+    assert fake_platform.watches[0].stop_count == 1
+
+
+def test_a_watch_failure_between_batch_steps_ends_the_session_and_no_later_step_runs(
+    fake_platform, thin_factory, local_address, ready
+):
+    session = open_session(fake_platform, local_address)
+    batch = session.submit([Click(ScreenPoint(1, 1)), Wait(5), Type("after")])
+    assert wait_until(lambda: ("up", "left", 1) in fake_platform.fake_desktop.events)
+    fake_platform.watches[0].fail(RuntimeError("the hook died"))
+    final = waited(batch)
+    assert isinstance(final.error, TakeoverLost)
+    assert final.pending[-1].id == "s3"
+    assert wait_until(lambda: not fake_platform.lock_state.held)
+    assert fake_platform.order[-5:] == TEARDOWN
+    assert fake_platform.order.index("release_all") < fake_platform.order.index("lock_release")
+    assert not [call for call in thin_factory.made[0].calls if call.startswith("type:")]
+    assert ("type", "a") not in fake_platform.fake_desktop.events
+
+
+def test_a_second_watch_failure_after_the_first_changes_nothing(fake_platform, thin_factory, local_address, ready):
+    session = open_session(fake_platform, local_address)
+    first = RuntimeError("first")
+    fake_platform.watches[0].fail(first)
+    fake_platform.watches[0].fail(RuntimeError("second"))
+    assert session.error.cause is first
+    session.close()
+    assert fake_platform.order.count("release_all") == 1
 
 
 def test_a_short_wiggle_does_not_take_control_and_a_pause_resets_the_count(

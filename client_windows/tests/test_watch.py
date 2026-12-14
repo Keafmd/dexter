@@ -18,13 +18,18 @@ WM_MOUSEMOVE = 0x0200
 USER_EVENT_WAIT_S = 5.0
 
 
+@pytest.fixture
+def failures() -> list[Exception]:
+    return []
+
+
 def hook_event(extra_info: int) -> win32.MSLLHOOKSTRUCT:
     return win32.MSLLHOOKSTRUCT(wintypes.POINT(10, 10), 0, 0, 0, extra_info)
 
 
-def test_only_mouse_events_without_the_client_marker_are_the_users():
+def test_only_mouse_events_without_the_client_marker_are_the_users(failures):
     seen: list[float] = []
-    watch = WindowsUserMouse(seen.append)
+    watch = WindowsUserMouse(seen.append, failures.append)
     ours, users = hook_event(INJECTED_MARKER), hook_event(0)
     watch.seen(win32.HC_ACTION, WM_MOUSEMOVE, ctypes.addressof(ours))
     assert seen == []
@@ -33,18 +38,19 @@ def test_only_mouse_events_without_the_client_marker_are_the_users():
     assert len(seen) == 1
 
 
-def test_the_hook_starts_on_its_own_thread_and_stops():
-    watch = WindowsUserMouse(lambda _at: None)
+def test_the_hook_starts_on_its_own_thread_and_stops(failures):
+    watch = WindowsUserMouse(lambda _at: None, failures.append)
     watch.start()
     assert watch.hook is not None
     assert watch.thread.is_alive()
     watch.stop()
     assert not watch.thread.is_alive()
     watch.stop()
+    assert failures == []
 
 
-def test_a_watch_stopped_before_it_starts_ends_its_thread():
-    watch = WindowsUserMouse(lambda _at: None)
+def test_a_watch_stopped_before_it_starts_ends_its_thread(failures):
+    watch = WindowsUserMouse(lambda _at: None, failures.append)
     watch.stop()
     watch.thread.start()
     watch.thread.join(5)
@@ -57,9 +63,9 @@ def user_mouse_move() -> win32.INPUT:
     return event
 
 
-def test_a_real_user_move_stops_a_drag_and_lets_go_of_the_button():
+def test_a_real_user_move_stops_a_drag_and_lets_go_of_the_button(failures):
     stopped = Event()
-    watch = WindowsUserMouse(lambda _at: stopped.set())
+    watch = WindowsUserMouse(lambda _at: stopped.set(), failures.append)
     watch.start()
 
     class Pointer:
@@ -88,3 +94,40 @@ def test_a_real_user_move_stops_a_drag_and_lets_go_of_the_button():
     moves = [call for call in pointer.calls if call[0] == "move"]
     assert len(moves) == 4
     assert pointer.calls[-1] == ("press", moves[-1][1], "left", False)
+
+
+def test_a_message_loop_that_ends_without_a_stop_reports_one_failure(failures):
+    watch = WindowsUserMouse(lambda _at: None, failures.append)
+    watch.start()
+    assert win32.user32.PostThreadMessageW(watch.thread_id, win32.WM_QUIT, 0, 0)
+    watch.thread.join(5)
+    assert not watch.thread.is_alive()
+    assert len(failures) == 1
+    assert "message loop" in str(failures[0])
+    watch.stop()
+    assert len(failures) == 1
+
+
+def test_a_failing_callback_reports_one_failure_and_the_hook_chain_goes_on(failures):
+    boom = ValueError("the callback refused")
+
+    def refuse(_at: float) -> None:
+        raise boom
+
+    watch = WindowsUserMouse(refuse, failures.append)
+    users = hook_event(0)
+    watch.seen(win32.HC_ACTION, WM_MOUSEMOVE, ctypes.addressof(users))
+    watch.seen(win32.HC_ACTION, WM_MOUSEMOVE, ctypes.addressof(users))
+    assert failures == [boom]
+
+
+def test_a_callback_failure_after_stop_reports_nothing(failures):
+    def refuse(_at: float) -> None:
+        raise ValueError("late")
+
+    watch = WindowsUserMouse(refuse, failures.append)
+    watch.start()
+    watch.stop()
+    users = hook_event(0)
+    watch.seen(win32.HC_ACTION, WM_MOUSEMOVE, ctypes.addressof(users))
+    assert failures == []

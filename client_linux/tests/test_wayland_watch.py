@@ -138,11 +138,12 @@ def test_the_sent_log_forgets_history_beyond_its_limit():
     assert len(sent.entries) < 20
 
 
-def collect(mode, reports):
+def collect(mode, reports, failures=None):
+    failures = [] if failures is None else failures
     bus = FakeBus()
     portal = wl("portal").open_portal(bus, MemoryStore())
     link = wl("link").Link(portal, bus, MemoryStore(), child_command((mode,)))
-    return link, wl("watch").WaylandWatch(link, reports.append)
+    return link, wl("watch").WaylandWatch(link, reports.append, failures.append)
 
 
 def test_the_watch_refuses_to_start_when_the_cursor_stays_unknown(monkeypatch):
@@ -192,8 +193,9 @@ def test_a_cursor_unknown_for_too_long_stops_the_session(monkeypatch):
         link.close()
 
 
-def test_a_child_that_dies_stops_input_and_capture():
-    link, watch = collect("ok", [])
+def test_a_child_that_dies_stops_input_and_capture_and_reports_one_failure():
+    failures = []
+    link, watch = collect("ok", [], failures)
     try:
         watch.start()
         link.child.kill()
@@ -203,3 +205,28 @@ def test_a_child_that_dies_stops_input_and_capture():
         watch.stop()
     finally:
         link.close()
+    assert len(failures) == 1
+    assert isinstance(failures[0], wl("watch").TrackingLost)
+
+
+def test_a_normal_stop_reports_no_failure(monkeypatch):
+    monkeypatch.setattr(wl("config"), "CURSOR_POLL_S", 0.01)
+    failures = []
+    link, watch = collect("ok", [], failures)
+    try:
+        watch.start()
+        watch.stop()
+    finally:
+        link.close()
+    assert failures == []
+
+
+def test_a_failure_after_stop_reports_nothing():
+    failures = []
+    link, watch = collect("ok", [], failures)
+    try:
+        watch.stop()
+        watch.report(RuntimeError("late"))
+    finally:
+        link.close()
+    assert failures == []

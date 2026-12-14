@@ -37,5 +37,5 @@ def test_the_permission_context_gives_the_session_its_permissions(platform):
 
 
 def test_the_watch_the_platform_hands_out_stops(platform):
-    watch = platform.watch_mouse(lambda _at: None)
+    watch = platform.watch_mouse(lambda _at: None, lambda _error: None)
     watch.stop()

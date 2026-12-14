@@ -37,14 +37,18 @@ class FakeLock:
 
 
 class FakeWatch:
-    def __init__(self, callback, order: list[str]) -> None:
+    def __init__(self, callback, on_failure, order: list[str]) -> None:
         self.callback = callback
+        self.on_failure = on_failure
         self.order = order
         self.stop_count = 0
 
     def stop(self) -> None:
         self.order.append("watch_stop")
         self.stop_count += 1
+
+    def fail(self, error: Exception) -> None:
+        self.on_failure(error)
 
     def move(self, start: float, seconds: float, every_s: float = 0.02) -> None:
         for i in range(round(seconds / every_s) + 1):
@@ -78,11 +82,11 @@ class FakePlatform:
     def capture(self):
         return self.frame_source
 
-    def watch_mouse(self, callback) -> FakeWatch:
+    def watch_mouse(self, callback, on_failure) -> FakeWatch:
         self.order.append("watch_start")
         if self.watch_error is not None:
             raise self.watch_error
-        watch = FakeWatch(callback, self.order)
+        watch = FakeWatch(callback, on_failure, self.order)
         self.watches.append(watch)
         return watch
 

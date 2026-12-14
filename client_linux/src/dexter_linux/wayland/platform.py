@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from dexter_client.permissions import Permission, PermissionMissing
-from dexter_client.platform import MouseWatch, ScreenLock, UserMouseHandler
+from dexter_client.platform import MouseWatch, ScreenLock, UserMouseHandler, WatchFailureHandler
 from dexter_linux.lock import screen_lock
 from dexter_linux.wayland import config
 from dexter_linux.wayland.capture import WaylandFrameSource
@@ -61,8 +61,8 @@ class WaylandPlatform:
     def capture(self) -> FrameSource:
         return WaylandFrameSource(self.require_link("capture"))
 
-    def watch_mouse(self, callback: UserMouseHandler) -> MouseWatch:
-        watch = WaylandWatch(self.require_link("mouse watching"), callback)
+    def watch_mouse(self, callback: UserMouseHandler, on_failure: WatchFailureHandler) -> MouseWatch:
+        watch = WaylandWatch(self.require_link("mouse watching"), callback, on_failure)
         watch.start()
         self.watch = watch
         return watch

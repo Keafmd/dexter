@@ -8,6 +8,7 @@ from vla_client.screen import Desktop, FrameSource
 from vla_protocol import Platform as ProtocolPlatform
 
 UserMouseHandler = Callable[[float], None]
+WatchFailureHandler = Callable[[Exception], None]
 
 
 @dataclass(frozen=True)
@@ -49,7 +50,7 @@ class Platform(Protocol):
 
     def capture(self) -> FrameSource: ...
 
-    def watch_mouse(self, callback: UserMouseHandler) -> MouseWatch: ...
+    def watch_mouse(self, callback: UserMouseHandler, on_failure: WatchFailureHandler) -> MouseWatch: ...
 
     def screen_lock(self) -> ScreenLock: ...
 
