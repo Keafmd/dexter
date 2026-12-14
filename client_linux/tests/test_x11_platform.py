@@ -14,7 +14,7 @@ from dexter_linux import X11Platform
 platform = X11Platform()
 print(platform.name.value)
 print(platform.screen_lock().path)
-loaded = sorted(name for name in ("Xlib", "pynput", "mss") if name in sys.modules)
+loaded = sorted(name for name in ("Xlib", "mss") if name in sys.modules)
 print(",".join(loaded))
 """
 

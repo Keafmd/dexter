@@ -7,11 +7,21 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent))
 
 import x11_support
-from x11_support import pointer_mask, recorder, require_display, wait_until, x11
+from x11_support import (
+    line_reader,
+    nested_display,
+    pointer_mask,
+    recorder,
+    require_display,
+    wait_until,
+    x11,
+    xdotool,
+)
 
 from vla_client.screen import MouseCommand, ScreenPoint
 
 CONTROL_L = 0xFFE3
+SHIFT_L = 0xFFE1
 LEFT_BUTTON = 1
 RIGHT_BUTTON = 3
 SCROLL_UP = 4
@@ -109,7 +119,7 @@ def test_a_capital_letter_is_typed_with_shift_held(desktop):
         desktop.type_text("A", threading.Event())
         wait_until(lambda: shown.of_kind("key_up"), "the typed key")
 
-    assert [e[1] for e in shown.of_kind("key_down")] == [ord("A")]
+    assert [e[1] for e in shown.of_kind("key_down")] == [SHIFT_L, ord("A")]
 
 
 def test_typing_stops_when_asked_to(desktop):
@@ -125,28 +135,9 @@ def test_typing_stops_when_asked_to(desktop):
     assert events == []
 
 
-class RefusingKeyboard:
-
-    class InvalidCharacterException(Exception):
-        pass
-
-    def __init__(self, refuses: str) -> None:
-        self.refuses = refuses
-        self.typed = []
-
-    def type(self, character: str) -> None:
-        if character == self.refuses:
-            raise self.InvalidCharacterException(0, character)
-        self.typed.append(character)
-
-
-def test_a_character_the_keyboard_cannot_type_names_its_position(desktop):
-    desktop.keys = RefusingKeyboard("c")
-
-    with pytest.raises(ValueError, match="cannot type 'c' at position 2"):
-        desktop.type_text("abc", threading.Event())
-
-    assert desktop.keys.typed == ["a", "b"]
+def test_a_character_no_key_can_make_names_its_position(desktop):
+    with pytest.raises(ValueError, match=r"cannot type '\\x07' at position 2; the 2 characters before it were typed"):
+        desktop.type_text("ab\x07", threading.Event())
 
 
 def test_keys_go_down_in_order_and_up_in_reverse(desktop):
@@ -183,3 +174,58 @@ def test_keys_after_a_stop_are_not_pressed(desktop):
         events = shown.snapshot()
 
     assert events == []
+
+
+TYPED = "Dexter, Live: \"x+y\" = (1 * 2) / 3 & {4} [5] <6> ~7 `8 #9 $0 %a ^b |c \\d ;e 'f' ?g @h _i -j\u00e9\u00fc \u20ac"
+PLAIN = "dexter live"
+
+
+def type_into(typist, display_name, output, text, *, focus):
+    with line_reader(display_name, output) as window:
+        focus(window)
+        typist.type_text(text, threading.Event())
+        typist.press_keys(["enter"], threading.Event())
+        wait_until(output.exists, "the line the terminal read")
+    return output.read_text()
+
+
+@pytest.mark.parametrize("text", [PLAIN, TYPED])
+def test_text_reaches_a_terminal_exactly(desktop, tmp_path, text):
+    display_name = require_display()
+
+    def focus(window):
+        xdotool(display_name, "windowfocus", window)
+
+    assert type_into(desktop, display_name, tmp_path / "line", text, focus=focus) == text
+
+
+@pytest.mark.parametrize("text", [PLAIN, TYPED])
+def test_text_reaches_a_terminal_in_a_nested_server_exactly(tmp_path, text):
+    with nested_display() as nested:
+        outer = require_display()
+        xdotool(outer, "windowfocus", xdotool(outer, "search", "--onlyvisible", "--class", "Xephyr").split()[0])
+
+        def focus(window):
+            xdotool(nested.inner, "windowfocus", window)
+
+        assert type_into(nested.outer_desktop, nested.inner, tmp_path / "line", text, focus=focus) == text
+
+
+def test_a_character_without_a_key_is_typed_and_the_map_is_restored(desktop):
+    before = desktop.read_keymap().rows
+
+    desktop.type_text("\u00e9\u20ac", threading.Event())
+
+    wait_until(lambda: desktop.read_keymap().rows == before, "the keyboard map to be restored")
+    assert desktop.rebound == {}
+
+
+def test_more_new_characters_than_free_keycodes_are_all_typed(desktop, tmp_path):
+    display_name = require_display()
+    free = sum(1 for row in desktop.read_keymap().rows if not any(row))
+    text = "".join(chr(0x100 + offset) for offset in range(free + 5))
+
+    def focus(window):
+        xdotool(display_name, "windowfocus", window)
+
+    assert type_into(desktop, display_name, tmp_path / "line", text, focus=focus) == text

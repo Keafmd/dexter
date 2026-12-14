@@ -328,7 +328,6 @@ dependencies = [
     { name = "dexter-interfaces" },
     { name = "jeepney", marker = "sys_platform == 'linux'" },
     { name = "mss", marker = "sys_platform == 'linux'" },
-    { name = "pynput", marker = "sys_platform == 'linux'" },
     { name = "python-xlib", marker = "sys_platform == 'linux'" },
 ]
 
@@ -338,7 +337,6 @@ requires-dist = [
     { name = "dexter-interfaces", editable = "interfaces" },
     { name = "jeepney", marker = "sys_platform == 'linux'", specifier = ">=0.9,<1" },
     { name = "mss", marker = "sys_platform == 'linux'", specifier = ">=10.2,<11" },
-    { name = "pynput", marker = "sys_platform == 'linux'", specifier = ">=1.7,<2" },
     { name = "python-xlib", marker = "sys_platform == 'linux'", specifier = ">=0.33,<1" },
 ]
 
