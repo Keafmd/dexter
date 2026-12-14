@@ -3,13 +3,9 @@ import sys
 from pathlib import Path
 
 import pytest
-
-import dexter_linux
-
-sys.path.insert(0, str(Path(__file__).parent))
-
 from wayland_fakes import FakeBus, child_command, wl
 
+import dexter_linux
 from dexter_client.permissions import Permission, PermissionMissing
 from dexter_client.platform import Platform
 from vla_protocol import Platform as ProtocolPlatform

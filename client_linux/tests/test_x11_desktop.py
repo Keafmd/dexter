@@ -1,10 +1,5 @@
-import sys
-from pathlib import Path
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).parent))
-
 import x11_support
 from x11_support import require_display, wait_until, x11
 

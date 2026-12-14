@@ -1,12 +1,7 @@
 import io
-import sys
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).parent))
-
 import x11_support
 from PIL import Image
 from x11_support import require_display, wait_until, x11

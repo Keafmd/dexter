@@ -15,7 +15,7 @@ from fake_helpers import wait_until
 from mcp.client.stdio import stdio_client
 from PIL import Image
 
-from dexter_client import Ended, KeyRefused, Report, StepResult, StepStatus, UserTookControl
+from dexter_client import Ended, KeyRefused, Report, StepResult, StepStatus, TakeoverLost, UserTookControl
 from dexter_client.actions import Click, Step
 from dexter_mac.desktop import resolve_key
 from dexter_mcp.config import INSTRUCTIONS, NAMED_KEYS
@@ -468,10 +468,6 @@ def test_a_session_that_ended_shows_no_hold():
     assert "queued: s1 click left at screen point (1, 1)" in text_of(build_content(live, steps, DISPLAY, None, None))
 
 
-class TakeoverLost(Exception):
-    pass
-
-
 @pytest.mark.parametrize(
     ("error", "line"),
     [
@@ -479,7 +475,11 @@ class TakeoverLost(Exception):
             UserTookControl(SessionState(Phase.CLOSED, "the user took control of the mouse")),
             "session closed: the user took control of the mouse. Ask the user before you go on.",
         ),
-        (TakeoverLost("cannot see the mouse"), "session failed: cannot see the mouse. Ask the user before you go on."),
+        (
+            TakeoverLost(RuntimeError("the event tap ended")),
+            "session failed: Dexter can no longer see the user's mouse, so it stopped: the event tap ended. "
+            "Ask the user before you go on.",
+        ),
     ],
 )
 def test_a_takeover_and_a_lost_mouse_watch_end_the_session_with_the_same_advice(error, line):

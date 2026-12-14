@@ -23,6 +23,7 @@ from dexter_client import (
     StepResult,
     StepsNotPlayed,
     StepStatus,
+    TakeoverLost,
     Type,
     UserTookControl,
     Wait,
@@ -154,7 +155,7 @@ def result_line(result: StepResult, *, held: bool) -> str:
 
 
 def took_control(error: Exception) -> bool:
-    return isinstance(error, UserTookControl) or type(error).__name__ == "TakeoverLost"
+    return isinstance(error, (UserTookControl, TakeoverLost))
 
 
 def ended_lines(error: Exception) -> list[str]:

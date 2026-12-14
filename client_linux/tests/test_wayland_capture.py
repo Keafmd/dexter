@@ -1,12 +1,8 @@
 import os
 import sys
-from pathlib import Path
 
 import numpy as np
 import pytest
-
-sys.path.insert(0, str(Path(__file__).parent))
-
 from wayland_fakes import FakeBus, MemoryStore, child_command, header, wl
 
 from vla_protocol import Rect

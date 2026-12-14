@@ -45,7 +45,7 @@ class RecordingMac(MacPlatform):
         super().__init__()
         self.mac_desktop = RecordingDesktop()
 
-    def watch_mouse(self, callback, *rest) -> QuietWatch:
+    def watch_mouse(self, callback, on_failure) -> QuietWatch:
         return QuietWatch()
 
 

@@ -1,12 +1,7 @@
-import sys
 import threading
 import time
-from pathlib import Path
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).parent))
-
 from x11_support import SETTLE_S, nested_display, recorder, require_display, serve, wait_until, x11
 
 from vla_client.screen import MouseCommand, ScreenPoint

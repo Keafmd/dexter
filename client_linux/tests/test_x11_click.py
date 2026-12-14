@@ -1,11 +1,6 @@
-import sys
 import threading
-from pathlib import Path
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).parent))
-
 from x11_support import BUTTON_MASK, pointer_mask, recorder, require_display, wait_until, x11
 
 from vla_client.screen import ScreenPoint

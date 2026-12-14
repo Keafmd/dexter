@@ -900,7 +900,7 @@ def test_a_failed_open_through_the_holder_leaves_it_empty(fake_platform, thin_fa
     assert not fake_platform.lock_state.held
 
 
-FORBIDDEN = ("dexter_client.legacy", "dexter_mac", "dexter_windows", "dexter_linux", "dexter_setup", "dexter_mcp", "mcp", "Quartz")
+FORBIDDEN = ("dexter_mac", "dexter_windows", "dexter_linux", "dexter_setup", "dexter_mcp", "mcp", "Quartz")
 
 
 def imported_names(path: Path) -> set[str]:
@@ -914,7 +914,7 @@ def imported_names(path: Path) -> set[str]:
     return names
 
 
-def test_the_client_core_imports_no_legacy_platform_setup_or_plugin_module():
+def test_the_client_core_imports_no_platform_setup_or_plugin_module():
     core = Path(dexter_client.__file__).parent
     for path in core.glob("*.py"):
         for name in imported_names(path):

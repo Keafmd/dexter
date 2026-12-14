@@ -20,4 +20,4 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv sync
       - run: uv run pytest -q client_windows/tests
-      - run: uv run pytest -q client/tests --ignore=client/tests/test_file_lock.py --ignore=client/tests/legacy
+      - run: uv run pytest -q client/tests --ignore=client/tests/test_file_lock.py

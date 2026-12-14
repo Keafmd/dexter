@@ -1,11 +1,6 @@
 import importlib
-import sys
-from pathlib import Path
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).parent))
-
 from x11_fakes import FakeDisplay, FakeWindow, WindowGone
 
 from vla_client.screen import WindowInfo
