@@ -268,33 +268,13 @@ version = "0.1.0"
 source = { editable = "client" }
 dependencies = [
     { name = "dexter-interfaces" },
-    { name = "dexter-mac", marker = "sys_platform == 'darwin'" },
-    { name = "keyring", marker = "sys_platform == 'darwin'" },
-    { name = "mss", marker = "sys_platform == 'darwin'" },
     { name = "pillow" },
-    { name = "pydantic-settings", marker = "sys_platform == 'darwin'" },
-    { name = "pynput", marker = "sys_platform == 'darwin'" },
-    { name = "pyobjc-framework-applicationservices", marker = "sys_platform == 'darwin'" },
-    { name = "pyobjc-framework-coremedia", marker = "sys_platform == 'darwin'" },
-    { name = "pyobjc-framework-libdispatch", marker = "sys_platform == 'darwin'" },
-    { name = "pyobjc-framework-quartz", marker = "sys_platform == 'darwin'" },
-    { name = "pyobjc-framework-screencapturekit", marker = "sys_platform == 'darwin'" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "dexter-interfaces", editable = "interfaces" },
-    { name = "dexter-mac", marker = "sys_platform == 'darwin'", editable = "client_mac" },
-    { name = "keyring", marker = "sys_platform == 'darwin'", specifier = ">=25,<26" },
-    { name = "mss", marker = "sys_platform == 'darwin'", specifier = ">=10.2,<11" },
     { name = "pillow", specifier = ">=10" },
-    { name = "pydantic-settings", marker = "sys_platform == 'darwin'", specifier = ">=2.2,<3" },
-    { name = "pynput", marker = "sys_platform == 'darwin'", specifier = ">=1.7,<2" },
-    { name = "pyobjc-framework-applicationservices", marker = "sys_platform == 'darwin'", specifier = ">=12.0,<13" },
-    { name = "pyobjc-framework-coremedia", marker = "sys_platform == 'darwin'", specifier = ">=12.0,<13" },
-    { name = "pyobjc-framework-libdispatch", marker = "sys_platform == 'darwin'", specifier = ">=12.0,<13" },
-    { name = "pyobjc-framework-quartz", marker = "sys_platform == 'darwin'", specifier = ">=12.0,<13" },
-    { name = "pyobjc-framework-screencapturekit", marker = "sys_platform == 'darwin'", specifier = ">=12.0,<13" },
 ]
 
 [[package]]
@@ -375,12 +355,20 @@ version = "0.1.0"
 source = { editable = "mcp" }
 dependencies = [
     { name = "dexter-client" },
+    { name = "dexter-linux", marker = "sys_platform == 'linux'" },
+    { name = "dexter-mac", marker = "sys_platform == 'darwin'" },
+    { name = "dexter-setup" },
+    { name = "dexter-windows", marker = "sys_platform == 'win32'" },
     { name = "mcp" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "dexter-client", editable = "client" },
+    { name = "dexter-linux", marker = "sys_platform == 'linux'", editable = "client_linux" },
+    { name = "dexter-mac", marker = "sys_platform == 'darwin'", editable = "client_mac" },
+    { name = "dexter-setup", editable = "setup" },
+    { name = "dexter-windows", marker = "sys_platform == 'win32'", editable = "client_windows" },
     { name = "mcp", specifier = ">=1.26,<2" },
 ]
 

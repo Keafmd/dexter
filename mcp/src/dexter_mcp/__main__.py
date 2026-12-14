@@ -1,4 +1,3 @@
-import importlib.metadata
 import logging
 import os
 import sys
@@ -7,18 +6,12 @@ from pathlib import Path
 
 import anyio
 
-from dexter_client.legacy.config import LOG_FORMAT, Settings, app_support_dir, logs_dir
-from dexter_client.legacy.session import KeyStatus, LiveBackend
-from dexter_client.legacy.setup import (
-    LocalServer,
-    SavedSetup,
-    ServerAddress,
-    runs_mlx,
-    server_command,
-    server_source,
-)
-from dexter_mcp.config import LOGGER_NAMES
-from dexter_mcp.server import DISTRIBUTION, App, serve
+from dexter_mcp.config import LOG_FORMAT, LOGGER_NAMES
+from dexter_mcp.paths import app_support_dir, logs_dir
+from dexter_mcp.platforms import select_system
+from dexter_mcp.server import App, serve
+from dexter_setup.flow import Source, load_configuration
+from dexter_setup.settings import SavedSetup, Settings
 
 
 def configure_process_log(directory: Path, logger_names: tuple[str, ...]) -> Path:
@@ -40,43 +33,30 @@ def configure_process_log(directory: Path, logger_names: tuple[str, ...]) -> Pat
 
 def main() -> None:
     log = logging.getLogger(__name__)
-    log_path = configure_process_log(logs_dir(), LOGGER_NAMES)
+    logs = logs_dir()
+    log_path = configure_process_log(logs, LOGGER_NAMES)
     log.info("Log file %s", log_path)
     settings = Settings()
-
-    def make_backend(address: ServerAddress, key: KeyStatus) -> LiveBackend:
-        return LiveBackend(address, key, settings.takeover_s)
-
-    def make_local() -> LocalServer:
-        version = importlib.metadata.version(DISTRIBUTION)
-        command = server_command(settings.local_server_from or server_source(version))
-        return LocalServer(command, logs_dir())
-
-    if settings.server_url is not None:
-        try:
-            address = ServerAddress(settings.server_url, settings.api_key)
-        except ValueError as error:
-            raise SystemExit(str(error)) from error
-        app = App(make_backend, app_support_dir(), logs_dir(), address, saved=None)
-    else:
-        saved = SavedSetup(app_support_dir())
-        setup_note = None
-        try:
-            address = saved.load()
-        except ValueError as error:
-            log.error("%s", error)
-            address, setup_note = None, str(error)
-        app = App(
-            make_backend,
-            app_support_dir(),
-            logs_dir(),
-            address,
-            saved=saved,
-            setup_note=setup_note,
-            make_local=make_local if runs_mlx() else None,
-            local_start_s=settings.local_start_s,
-            runs_here=saved.runs_here() if address is not None else False,
-        )
+    support = app_support_dir()
+    saved = SavedSetup(support)
+    configuration = load_configuration(settings, saved)
+    setup_note = None
+    if configuration.error is not None:
+        if configuration.source is Source.ENVIRONMENT:
+            raise SystemExit(configuration.error)
+        log.error("%s", configuration.error)
+        setup_note = configuration.error
+    system = select_system(data_dir=support, logs=logs, local_server_from=settings.local_server_from)
+    app = App(
+        system,
+        support,
+        logs,
+        configuration,
+        None if configuration.source is Source.ENVIRONMENT else saved,
+        setup_note,
+        takeover_s=settings.takeover_s,
+        local_start_s=settings.local_start_s,
+    )
     anyio.run(serve, app)
 
 

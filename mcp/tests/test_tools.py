@@ -11,21 +11,23 @@ from pathlib import Path
 
 import anyio
 import pytest
-from fakes import DISPLAY, NOTES
-from helpers import images_of, text_of, wait_until
+from fake_helpers import wait_until
 from mcp.client.stdio import stdio_client
 from PIL import Image
 
-from dexter_client.legacy.config import Settings
-from dexter_client.legacy.player import Report
-from dexter_client.legacy.session import KeyRefusedError
+from dexter_client import Ended, KeyRefused, Report, StepResult, StepStatus, UserTookControl
+from dexter_client.actions import Click, Step
 from dexter_mac.desktop import resolve_key
 from dexter_mcp.config import INSTRUCTIONS, NAMED_KEYS
-from dexter_mcp.tools import TOOL_DEFINITIONS, PointerSpec, SessionTools, build_content
+from dexter_mcp.render import build_content
+from dexter_mcp.tools import TOOL_DEFINITIONS, KeyRefusedError, Pixels, PointerSpec, SessionTools
+from dexter_setup.settings import Settings
 from mcp import ClientSession, StdioServerParameters
-from vla_client.screen import CaptureRestart
+from vla_client.screen import CaptureRestart, ScreenPoint
 from vla_client.session import ActionFailed, EndRule, Phase, Refused, SessionState
 from vla_protocol import Rect
+
+from .support import DISPLAY, NOTES, images_of, text_of
 
 SKILL = Path(__file__).parents[2] / "plugin" / "skills" / "plan-with-the-vla" / "SKILL.md"
 
@@ -38,12 +40,16 @@ def act(tools: SessionTools, **arguments):
     return call(tools, "act", {"wait_s": 0, **arguments})
 
 
-def ready_session(tools: SessionTools, backend):
+def ready_session(tools: SessionTools, thin_factory):
     act(tools)
-    session = backend.sessions[0]
-    session.ready()
+    thin = thin_factory.made[0]
+    thin.ready()
     act(tools)
-    return session
+    return thin
+
+
+def played(thin, prefix: str) -> list[str]:
+    return [entry for entry in thin.calls if entry.startswith(prefix)]
 
 
 def test_the_instructions_name_the_tool_surface():
@@ -58,7 +64,7 @@ def test_the_instructions_name_the_tool_surface():
     assert [tool.name for tool in TOOL_DEFINITIONS] == ["act", "close"]
 
 
-def test_the_first_act_opens_a_session_and_lists_the_targets_once(tools, backend):
+def test_the_first_act_opens_a_session_and_lists_the_targets_once(tools, thin_factory):
     blocks = act(tools)
     text = text_of(blocks)
     assert "session opening: waiting for a worker" in text
@@ -67,50 +73,51 @@ def test_the_first_act_opens_a_session_and_lists_the_targets_once(tools, backend
     assert "frame: 1512x982 pixels showing 1512x982 at (0, 0) in screen points" in text
     assert len(images_of(blocks)) == 1
     assert "window 7" not in text_of(act(tools))
-    assert len(backend.sessions) == 1
+    assert len(thin_factory.made) == 1
 
 
 @pytest.mark.parametrize(
     "action",
     [{"id": "s1", "tool": "pointer", "instruction": "Click Save"}, {"id": "s1", "tool": "click", "x": 1, "y": 1}],
 )
-def test_the_opening_act_refuses_actions_and_opens_nothing(tools, backend, action):
+def test_the_opening_act_refuses_actions_and_opens_nothing(tools, thin_factory, action):
     with pytest.raises(Refused, match="takes no actions"):
         act(tools, actions=[action])
-    assert backend.sessions == []
+    assert thin_factory.made == []
 
 
-def test_a_pointer_action_sent_while_opening_plays_at_ready(tools, backend):
+def test_a_pointer_action_sent_while_opening_plays_at_ready(tools, thin_factory):
     act(tools)
     text = text_of(act(tools, actions=[{"id": "s1", "tool": "pointer", "instruction": "Click Save"}]))
     assert "queued: s1 pointer instruction='Click Save'" in text
-    session = backend.sessions[0]
-    assert "pointer:Click Save" not in session.calls
-    threading.Timer(0.2, session.ready).start()
+    thin = thin_factory.made[0]
+    assert played(thin, "pointer:") == []
+    threading.Timer(0.2, thin.ready).start()
     assert "news: session ready, model default-model" in text_of(call(tools, "act", {"wait_s": 5}))
-    assert wait_until(lambda: "pointer:Click Save" in session.calls)
+    assert wait_until(lambda: played(thin, "pointer:Click Save"))
 
 
-def test_a_session_that_fails_while_opening_lists_the_steps_that_did_not_play(tools, backend):
+def test_a_session_that_fails_while_opening_lists_the_steps_that_did_not_play(tools, thin_factory):
     act(tools)
-    session = backend.sessions[0]
+    thin = thin_factory.made[0]
     actions = [{"id": "s1", "tool": "pointer", "instruction": "Click Save"}, {"id": "s2", "tool": "type", "text": "hi"}]
-    threading.Timer(0.2, lambda: session.set_state(SessionState(Phase.FAILED, "no worker"))).start()
+    threading.Timer(0.2, lambda: thin.set_state(SessionState(Phase.FAILED, "no worker"))).start()
     text = text_of(call(tools, "act", {"actions": actions, "wait_s": 5}))
     assert "news: queued steps did not play: s1, s2" in text
-    assert not [c for c in session.calls if c.startswith(("pointer:", "type:"))]
+    assert text.count("session failed: no worker") == 2
+    assert not played(thin, "pointer:") + played(thin, "type:")
 
 
-def test_typing_and_a_shortcut_play_back_to_back(tools, backend):
-    session = ready_session(tools, backend)
+def test_typing_and_a_shortcut_play_back_to_back(tools, thin_factory):
+    thin = ready_session(tools, thin_factory)
     actions = [{"id": "s1", "tool": "type", "text": "hello"}, {"id": "s2", "tool": "key", "keys": ["cmd", "a"]}]
     act(tools, actions=actions)
-    assert wait_until(lambda: "keys:cmd+a" in session.calls)
-    assert session.calls.index("type:hello") < session.calls.index("keys:cmd+a")
+    assert wait_until(lambda: "keys:cmd+a" in thin.calls)
+    assert thin.calls.index("type:hello") < thin.calls.index("keys:cmd+a")
 
 
-def test_raw_actions_take_pixels_of_the_last_frame(tools, backend):
-    ready_session(tools, backend)
+def test_raw_actions_take_pixels_of_the_last_frame(tools, thin_factory, desktop):
+    ready_session(tools, thin_factory)
     act(tools, watch=7)
     actions = [
         {"id": "s1", "tool": "click", "x": 0, "y": 0, "count": 2},
@@ -118,31 +125,39 @@ def test_raw_actions_take_pixels_of_the_last_frame(tools, backend):
         {"id": "s3", "tool": "move", "x": 640, "y": 0},
     ]
     act(tools, actions=actions)
-    mouse = backend.mouse
-    assert wait_until(lambda: len(mouse.calls) == 3)
-    assert ["click:left 2 at (10, 20)", "drag:(310, 220) to (609, 419)", "move:(310, 20)"] == mouse.calls
+    assert wait_until(lambda: ("move", ScreenPoint(310, 20)) in desktop.events)
+    events = desktop.events
+    assert events[:5] == [
+        ("move", ScreenPoint(10, 20)),
+        ("down", "left", 1),
+        ("up", "left", 1),
+        ("down", "left", 2),
+        ("up", "left", 2),
+    ]
+    assert ("move", ScreenPoint(310, 220)) in events
+    assert ("up", "left", ScreenPoint(609, 419)) in events
 
 
-def test_a_large_display_is_shrunk_and_its_pixels_still_land_on_the_right_point(tools, backend):
-    backend.display = Rect(0, 0, 3008, 1692)
-    ready_session(tools, backend)
+def test_a_large_display_is_shrunk_and_its_pixels_still_land_on_the_right_point(tools, thin_factory, desktop):
+    desktop.display = Rect(0, 0, 3008, 1692)
+    ready_session(tools, thin_factory)
     text = text_of(act(tools))
     assert "frame: 2576x1449 pixels showing 3008x1692 at (0, 0)" in text
     act(tools, actions=[{"id": "s1", "tool": "click", "x": 1288, "y": 724}])
-    assert wait_until(lambda: backend.mouse.calls == ["click:left 1 at (1504, 845)"])
+    assert wait_until(lambda: ("move", ScreenPoint(1504, 845)) in desktop.events)
 
 
-def test_a_pixel_outside_the_last_frame_is_refused_and_changes_nothing(tools, backend):
-    session = ready_session(tools, backend)
+def test_a_pixel_outside_the_last_frame_is_refused_and_changes_nothing(tools, thin_factory):
+    thin = ready_session(tools, thin_factory)
     actions = [{"id": "s1", "tool": "type", "text": "x"}, {"id": "s2", "tool": "click", "x": DISPLAY.w, "y": 1}]
     with pytest.raises(ValueError, match="1512x982"):
         act(tools, actions=actions)
-    assert "type:x" not in session.calls
+    assert "type:x" not in thin.calls
 
 
-def test_a_queued_raw_action_shows_its_screen_point(tools, backend):
-    session = ready_session(tools, backend)
-    session.block_play = True
+def test_a_queued_raw_action_shows_its_screen_point(tools, thin_factory):
+    thin = ready_session(tools, thin_factory)
+    thin.block_play = True
     actions = [
         {"id": "s1", "tool": "pointer", "instruction": "Drag it"},
         {"id": "s2", "tool": "click", "x": 100, "y": 50, "button": "right"},
@@ -151,31 +166,31 @@ def test_a_queued_raw_action_shows_its_screen_point(tools, backend):
     act(tools, stop=True)
 
 
-def test_a_failed_action_holds_until_an_act_with_a_change(tools, backend):
-    session = ready_session(tools, backend)
-    session.pointer_error = RuntimeError("no answer")
+def test_a_failed_action_holds_until_an_act_with_a_change(tools, thin_factory):
+    thin = ready_session(tools, thin_factory)
+    thin.pointer_error = RuntimeError("no answer")
     actions = [{"id": "s1", "tool": "pointer", "instruction": "Click"}, {"id": "s2", "tool": "type", "text": "later"}]
     act(tools, actions=actions)
-    assert wait_until(lambda: "held: s1" in text_of(act(tools)))
+    assert wait_until(lambda: "held: s1 failed: no answer" in text_of(act(tools)))
     assert "The next act with actions or remove plays on from the head of the queue." in text_of(act(tools))
-    assert "type:later" not in session.calls
+    assert "type:later" not in thin.calls
     act(tools, remove=["s1"])
-    assert wait_until(lambda: "type:later" in session.calls)
+    assert wait_until(lambda: "type:later" in thin.calls)
 
 
-def test_stop_empties_the_queue_and_stops_the_playing_action(tools, backend):
-    session = ready_session(tools, backend)
-    session.block_play = True
+def test_stop_empties_the_queue_and_stops_the_playing_action(tools, thin_factory):
+    thin = ready_session(tools, thin_factory)
+    thin.block_play = True
     actions = [{"id": "s1", "tool": "pointer", "instruction": "Drag it"}, {"id": "s2", "tool": "type", "text": "b"}]
     act(tools, actions=actions)
-    assert session.play_started.wait(5)
+    assert thin.play_started.wait(5)
     act(tools, stop=True)
     assert wait_until(lambda: "playing: nothing" in text_of(act(tools)))
-    assert "type:b" not in session.calls
+    assert "type:b" not in thin.calls
 
 
-def test_bad_arguments_are_refused(tools, backend):
-    ready_session(tools, backend)
+def test_bad_arguments_are_refused(tools, thin_factory):
+    ready_session(tools, thin_factory)
     with pytest.raises(ValueError, match="wait_s"):
         call(tools, "act", {"wait_s": 21})
     with pytest.raises(ValueError, match="id"):
@@ -184,75 +199,102 @@ def test_bad_arguments_are_refused(tools, backend):
         act(tools, actions=[{"id": "s1", "tool": "click", "x": 1, "y": 1, "count": 4}])
 
 
-def test_close_frees_and_a_later_act_opens_a_new_session(tools, backend, lock):
+def test_an_id_that_ended_is_refused_in_the_news_and_the_new_actions_still_play(tools, thin_factory):
+    thin = ready_session(tools, thin_factory)
+    act(tools, actions=[{"id": "s1", "tool": "type", "text": "a"}])
+    assert wait_until(lambda: "type:a" in thin.calls)
+    assert wait_until(lambda: "playing: nothing" in text_of(act(tools)))
+    text = text_of(act(tools, actions=[{"id": "s1", "tool": "type", "text": "b"}, {"id": "s2", "tool": "type", "text": "c"}]))
+    assert "news: refused: set s1: it already ended. Give it a new id to play it again" in text
+    assert wait_until(lambda: "type:c" in thin.calls)
+    assert "type:b" not in thin.calls
+    with pytest.raises(ValueError, match="'nope', which is not an action of this session"):
+        act(tools, remove=["nope"])
+
+
+def test_close_frees_and_a_later_act_opens_a_new_session(tools, thin_factory, platform):
     act(tools)
     assert text_of(call(tools, "close")) == "session closed"
-    assert lock.fd is None
+    assert not platform.lock_state.held
     assert text_of(call(tools, "close")) == "no session was open"
     act(tools)
-    assert len(backend.sessions) == 2
+    assert len(thin_factory.made) == 2
 
 
-def test_close_counts_only_the_pointer_actions_that_played(tools, backend, closed_counts):
-    session = ready_session(tools, backend)
+def test_close_counts_only_the_pointer_actions_that_played(tools, thin_factory, closed_counts):
+    thin = ready_session(tools, thin_factory)
     actions = [{"id": "s1", "tool": "pointer", "instruction": "Click Save"}, {"id": "s2", "tool": "type", "text": "hi"}]
     act(tools, actions=actions)
-    assert wait_until(lambda: "type:hi" in session.calls)
-    session.pointer_error = RuntimeError("no answer")
+    assert wait_until(lambda: "type:hi" in thin.calls)
+    thin.pointer_error = RuntimeError("no answer")
     act(tools, actions=[{"id": "s3", "tool": "pointer", "instruction": "Click Open"}])
-    assert wait_until(lambda: "pointer:Click Open" in session.calls)
+    assert wait_until(lambda: played(thin, "pointer:Click Open"))
     call(tools, "close")
     call(tools, "close")
     assert closed_counts == [1]
 
 
-def test_an_ended_session_is_refused_until_close(tools, backend, lock):
+def test_an_ended_session_is_refused_until_close(tools, thin_factory, platform):
     act(tools)
-    backend.sessions[0].set_state(SessionState(Phase.FAILED, "idle time passed"))
-    assert wait_until(lambda: lock.fd is None)
+    thin_factory.made[0].set_state(SessionState(Phase.FAILED, "idle time passed"))
+    assert wait_until(lambda: not platform.lock_state.held)
     with pytest.raises(Refused, match="idle time passed.*Call close, then act"):
         act(tools)
     assert text_of(call(tools, "close")) == "session closed (session failed: idle time passed)"
     act(tools)
-    assert len(backend.sessions) == 2
+    assert len(thin_factory.made) == 2
 
 
-def test_a_refused_key_fails_act_and_close_still_frees(tools, key, lock):
+def test_a_refused_key_fails_act_and_close_still_frees(tools, thin_factory, holder, platform):
     act(tools)
-    key.mark_refused()
+    holder.current().note_refusal(KeyRefused("wrong key", 401))
+    thin_factory.made[0].set_state(SessionState(Phase.FAILED, "the key was refused"))
     with pytest.raises(KeyRefusedError, match="Call setup"):
         act(tools)
-    assert text_of(call(tools, "close")) == "session closed"
-    assert lock.fd is None
+    assert text_of(call(tools, "close")).startswith("session closed")
+    assert wait_until(lambda: not platform.lock_state.held)
 
 
-def test_every_act_keeps_the_session_alive_and_close_does_not(tools, backend):
+def test_every_act_keeps_the_session_alive_and_close_does_not(tools, thin_factory):
     act(tools)
-    session = backend.sessions[0]
-    before = session.calls.count("keepalive")
+    thin = thin_factory.made[0]
+    before = thin.keepalives
     act(tools)
-    assert before + 1 == session.calls.count("keepalive")
+    assert before + 1 == thin.keepalives
     call(tools, "close")
-    assert before + 1 == session.calls.count("keepalive")
+    assert before + 1 == thin.keepalives
 
 
-def test_act_shows_the_area_it_watches_enlarged(tools, backend):
-    session = ready_session(tools, backend)
+def test_act_shows_the_area_it_watches_enlarged(tools, thin_factory):
+    thin = ready_session(tools, thin_factory)
     blocks = act(tools, watch={"x": 10, "y": 20, "w": 120, "h": 40})
-    assert Rect(10, 20, 120, 40) == session.frame_views[-1]
+    assert Rect(10, 20, 120, 40) == thin.frame_views[-1]
     (image,) = images_of(blocks)
     assert 1280 == Image.open(io.BytesIO(base64.b64decode(image.data))).size[0]
     assert "frame: 1280x427 pixels showing 120x40 at (10, 20)" in text_of(blocks)
     act(tools, watch=7)
-    assert NOTES.rect == session.frame_views[-1]
+    assert NOTES.rect == thin.frame_views[-1]
+
+
+def test_a_window_that_is_not_visible_falls_back_to_the_main_display(tools, thin_factory):
+    ready_session(tools, thin_factory)
+    text = text_of(act(tools, watch=99))
+    assert "no frame: no frame of 99, so this is the main display: window 99 is not visible" in text
+    assert "frame: 1512x982 pixels" in text
 
 
 def test_a_pointer_spec_ends_on_the_release_unless_it_says_status():
     spec = {"id": "s1", "tool": "pointer", "instruction": "Click Save"}
-    assert EndRule.RELEASE is PointerSpec(**spec).action(None).end
-    assert EndRule.STATUS is PointerSpec(**spec, end="status").action(None).end
+    assert EndRule.RELEASE is PointerSpec(**spec).action(Pixels(None), DISPLAY).end
+    assert EndRule.STATUS is PointerSpec(**spec, end="status").action(Pixels(None), DISPLAY).end
     with pytest.raises(ValueError, match="end"):
         PointerSpec(**spec, end="manual")
+
+
+def test_a_pointer_spec_with_no_view_sees_the_first_display():
+    spec = {"id": "s1", "tool": "pointer", "instruction": "Click Save"}
+    assert PointerSpec(**spec).action(Pixels(None), DISPLAY).view == DISPLAY
+    assert PointerSpec(**spec, view=7).action(Pixels(None), DISPLAY).view == 7
 
 
 def test_every_key_name_the_texts_give_is_one_the_keyboard_takes():
@@ -268,8 +310,23 @@ START_FAILS_WITHIN_S = 30.0
 TOOLS = ["act", "close", "setup"]
 
 
+def home_env(home) -> dict[str, str]:
+    paths = {"HOME": str(home)}
+    if sys.platform == "win32":
+        paths |= {"USERPROFILE": str(home), "LOCALAPPDATA": str(home), "SYSTEMROOT": os.environ["SYSTEMROOT"]}
+    return paths
+
+
+def support_dir(home) -> Path:
+    if sys.platform == "win32":
+        return Path(home) / "Dexter"
+    if sys.platform == "darwin":
+        return Path(home) / "Library" / "Application Support" / "Dexter"
+    return Path(home) / ".local" / "share" / "dexter"
+
+
 async def initialize_with(env: dict[str, str], home: str):
-    params = StdioServerParameters(command=sys.executable, args=["-m", "dexter_mcp"], env={**env, "HOME": home})
+    params = StdioServerParameters(command=sys.executable, args=["-m", "dexter_mcp"], env={**env, **home_env(home)})
     async with stdio_client(params) as (read_stream, write_stream):
         async with ClientSession(read_stream, write_stream) as client:
             with anyio.fail_after(INITIALIZE_WITHIN_S):
@@ -291,7 +348,7 @@ def listening_address(scheme: str) -> tuple[socket.socket, str]:
 
 
 def start_without_initialize(env: dict[str, str], home) -> subprocess.CompletedProcess:
-    full_env = {**env, "HOME": str(home), "PATH": os.environ["PATH"]}
+    full_env = {**env, **home_env(home), "PATH": os.environ["PATH"]}
     return subprocess.run(
         [sys.executable, "-m", "dexter_mcp"],
         env=full_env,
@@ -322,11 +379,11 @@ def test_a_bad_server_url_stops_the_start_with_the_reason(tmp_path):
 def test_without_a_server_url_or_a_saved_setup_the_mcp_starts_and_lists_the_tools(tmp_path):
     _, tools = anyio.run(initialize_with, {}, str(tmp_path))
     assert [tool.name for tool in tools.tools] == TOOLS
-    assert not (tmp_path / "Library" / "Application Support" / "Dexter" / "server.json").exists()
+    assert not (support_dir(tmp_path) / "server.json").exists()
 
 
 async def setup_with(env: dict[str, str], home: str) -> str:
-    params = StdioServerParameters(command=sys.executable, args=["-m", "dexter_mcp"], env={**env, "HOME": home})
+    params = StdioServerParameters(command=sys.executable, args=["-m", "dexter_mcp"], env={**env, **home_env(home)})
     async with stdio_client(params) as (read_stream, write_stream):
         async with ClientSession(read_stream, write_stream) as client:
             with anyio.fail_after(INITIALIZE_WITHIN_S):
@@ -336,7 +393,7 @@ async def setup_with(env: dict[str, str], home: str) -> str:
 
 
 def broken_saved_setup(home) -> None:
-    folder = home / "Library" / "Application Support" / "Dexter"
+    folder = support_dir(home)
     folder.mkdir(parents=True)
     (folder / "server.json").write_text("not json")
 
@@ -373,11 +430,11 @@ def test_the_url_and_the_key_come_from_the_environment(monkeypatch, env, url, ke
     assert (settings.server_url, settings.api_key) == (url, key)
 
 
-def test_a_capture_restart_is_news_and_the_pointer_action_it_broke_holds(tools, backend):
-    session = ready_session(tools, backend)
-    session.restart_capture(CaptureRestart("macOS ended the stream", 0.8, ended_by_system=True))
+def test_a_capture_restart_is_news_and_the_pointer_action_it_broke_holds(tools, thin_factory):
+    thin = ready_session(tools, thin_factory)
+    thin.restarts.append(CaptureRestart("macOS ended the stream", 0.8, ended_by_system=True))
     assert "news: screen capture restarted after macOS ended it, in 0.8 s" in text_of(act(tools))
-    session.pointer_error = ActionFailed("screen capture restarted after macOS ended it")
+    thin.pointer_error = ActionFailed("screen capture restarted after macOS ended it")
     texts = [text_of(act(tools, actions=[{"id": "s1", "tool": "pointer", "instruction": "Click Save"}]))]
 
     def held() -> bool:
@@ -388,18 +445,65 @@ def test_a_capture_restart_is_news_and_the_pointer_action_it_broke_holds(tools, 
     assert "failed: screen capture restarted after macOS ended it; the batch is held at s1" in "\n".join(texts)
 
 
-def test_the_news_of_a_session_that_ended_between_acts_comes_with_the_refusal(tools, backend, lock):
-    session = ready_session(tools, backend)
-    session.set_state(SessionState(Phase.FAILED, "screen capture lost: Screen Recording is off"))
-    assert wait_until(lambda: lock.fd is None)
+def test_the_news_of_a_session_that_ended_between_acts_comes_with_the_refusal(tools, thin_factory, platform):
+    thin = ready_session(tools, thin_factory)
+    thin.set_state(SessionState(Phase.FAILED, "screen capture lost: Screen Recording is off"))
+    assert wait_until(lambda: not platform.lock_state.held)
     with pytest.raises(Refused) as refused:
         act(tools)
-    assert "Call close, then act to start a new session\nnews: session failed: screen capture lost: Screen Recording is off" in str(refused.value)
+    assert (
+        "Call close, then act to start a new session\nnews: session failed: screen capture lost: Screen Recording is off"
+        in str(refused.value)
+    )
 
 
 def test_a_session_that_ended_shows_no_hold():
-    report = Report(SessionState(Phase.FAILED, "screen capture lost: x"), (), None, None, ("s1",), "s1 failed", None)
-    text = text_of(build_content(report))
-    assert "held:" not in text
-    live = Report(SessionState(Phase.READY), (), None, None, ("s1",), "s1 failed", None)
-    assert "held: s1 failed" in text_of(build_content(live))
+    step = Step("s1", Click(ScreenPoint(1, 1), id="s1"))
+    held = StepResult(step, StepStatus.FAILED, None, RuntimeError("x"))
+    steps = {"s1": step}
+    ended = Report(SessionState(Phase.FAILED, "screen capture lost: x"), (), None, ("s1",), held)
+    assert "held:" not in text_of(build_content(ended, steps, DISPLAY, None, None))
+    live = Report(SessionState(Phase.READY), (), None, ("s1",), held)
+    assert "held: s1 failed: x" in text_of(build_content(live, steps, DISPLAY, None, None))
+    assert "queued: s1 click left at screen point (1, 1)" in text_of(build_content(live, steps, DISPLAY, None, None))
+
+
+class TakeoverLost(Exception):
+    pass
+
+
+@pytest.mark.parametrize(
+    ("error", "line"),
+    [
+        (
+            UserTookControl(SessionState(Phase.CLOSED, "the user took control of the mouse")),
+            "session closed: the user took control of the mouse. Ask the user before you go on.",
+        ),
+        (TakeoverLost("cannot see the mouse"), "session failed: cannot see the mouse. Ask the user before you go on."),
+    ],
+)
+def test_a_takeover_and_a_lost_mouse_watch_end_the_session_with_the_same_advice(error, line):
+    report = Report(SessionState(Phase.CLOSED), (Ended(error),), None, (), None)
+    text = text_of(build_content(report, {}, DISPLAY, None, None))
+    assert f"news: {line}" in text
+    assert "Then call close, and the next act opens a new session" in text
+
+
+def test_the_user_taking_the_mouse_stops_the_batch_and_frees_the_screen(tools, thin_factory, platform, desktop):
+    thin = ready_session(tools, thin_factory)
+    thin.block_play = True
+    actions = [{"id": "s1", "tool": "pointer", "instruction": "Drag it"}, {"id": "s2", "tool": "type", "text": "later"}]
+    act(tools, actions=actions)
+    assert thin.play_started.wait(5)
+    platform.watches[-1].move(100.0, 1.2)
+    assert wait_until(lambda: not platform.lock_state.held)
+    with pytest.raises(Refused) as refused:
+        act(tools)
+    assert "news: session closed: the user took control of the mouse. Ask the user before you go on." in str(refused.value)
+    assert "type:later" not in thin.calls
+    assert desktop.held_buttons == []
+    closed = text_of(call(tools, "close"))
+    assert closed == (
+        "session closed (session closed: the user took control of the mouse. Ask the user before you go on. "
+        "Then call close, and the next act opens a new session)"
+    )

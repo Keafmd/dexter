@@ -1,10 +1,9 @@
 import atexit
 import importlib.metadata
 import logging
-import os
 import shutil
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -13,56 +12,50 @@ from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 from mcp.shared.context import RequestContext
 
-from dexter_client.legacy.config import LOG_RETENTION_S
-from dexter_client.legacy.permissions import MacPermissions, find_launcher_app
-from dexter_client.legacy.session import Backend, KeyStatus, ScreenLock, SessionHost
-from dexter_client.legacy.setup import LocalServer, SavedSetup, ServerAddress, Usage
+from dexter_client import (
+    CloseResult,
+    Permission,
+    PermissionMissing,
+    ServerAddress,
+    SessionHolder,
+    check_hosted_key,
+)
+from dexter_client.discovery import CheckHostedKey, Probe
 from dexter_mcp.config import (
+    DISPLAY_CHANGED,
     DISTRIBUTION,
     INSTRUCTIONS,
+    LOG_RETENTION_S,
     NO_FORMS,
     SERVER_NAME,
     SETUP_FROM_ENVIRONMENT,
+    SWITCHED_FORM,
     THIS_MAC_DONE,
     THIS_MAC_UNSUPPORTED,
     WAITLIST_OFFER_AFTER_POINTERS,
 )
-from dexter_mcp.setup import (
-    AppPermissions,
-    Ask,
-    CheckHostedKey,
-    FormClosed,
-    JoinWaitlist,
-    PermissionGuide,
-    Probe,
-    SetupCancelled,
-    SetupFlow,
-    check_hosted_key,
-    join_waitlist,
-    offer_waitlist,
-)
+from dexter_mcp.forms import Ask, FormClosed
+from dexter_mcp.local import LocalRuntime
+from dexter_mcp.platforms import System
+from dexter_mcp.render import text_block
+from dexter_mcp.setup import DisplayChange, SetupCancelled, SetupFlow
 from dexter_mcp.tools import (
     SESSION_TOOL_NAMES,
     SETUP_TOOL,
     TOOL_DEFINITIONS,
     SessionTools,
-    text_block,
 )
+from dexter_mcp.waitlist import JoinWaitlist, Usage, join_waitlist, offer_waitlist
+from dexter_setup.flow import Configuration, Selection, Source, commit
+from dexter_setup.settings import SavedSetup
 from mcp import types
-from vla_client.session import probe_server
+from vla_client.session import Refused, probe_server
 
 log = logging.getLogger(__name__)
 
-BackendFactory = Callable[[ServerAddress, KeyStatus], Backend]
-LocalServerFactory = Callable[[], LocalServer]
-
 
 def log_local_wait(waited_s: float) -> None:
-    log.info("Waiting for the Dexter-1 server on this Mac, %.0f s so far", waited_s)
-
-
-def launcher_app() -> str | None:
-    return find_launcher_app(os.getpid())
+    log.info("Waiting for the Dexter-1 server on this computer, %.0f s so far", waited_s)
 
 
 def form_asker(context: RequestContext) -> Ask | None:
@@ -82,75 +75,99 @@ def form_asker(context: RequestContext) -> Ask | None:
 class App:
     def __init__(
         self,
-        make_backend: BackendFactory,
+        system: System,
         app_support: Path,
         logs: Path,
-        address: ServerAddress | None,
+        configuration: Configuration,
         saved: SavedSetup | None,
-        permissions: AppPermissions | None = None,
-        find_app: Callable[[], str | None] | None = None,
         setup_note: str | None = None,
         probe: Probe = probe_server,
         check_key: CheckHostedKey = check_hosted_key,
         join: JoinWaitlist = join_waitlist,
         *,
-        make_local: LocalServerFactory | None = None,
+        takeover_s: float = 1.0,
         local_start_s: float = 0.0,
-        runs_here: bool = False,
     ) -> None:
-        self.make_backend = make_backend
+        self.system = system
         self.app_support = app_support
         self.usage = Usage(app_support)
-        self.hosted = False
         self.logs = logs
         self.saved = saved
-        self.permissions = permissions or MacPermissions()
-        self.guide = PermissionGuide(self.permissions, find_app or launcher_app)
+        self.configuration = configuration
         self.setup_note = setup_note
         self.probe = probe
         self.check_key = check_key
         self.join = join
-        self.make_local = make_local
+        self.takeover_s = takeover_s
         self.local_start_s = local_start_s
-        self.local: LocalServer | None = None
-        self.host: SessionHost | None = None
+        self.hosted = False
+        self.local: LocalRuntime | None = None
+        self.platform = None
+        self.holder: SessionHolder | None = None
         self.tools: SessionTools | None = None
+        self.ask: Ask | None = None
+        self.counted: CloseResult | None = None
         self.setup_lock = anyio.Lock()
-        if address is not None:
-            self.configure(address, runs_here=runs_here)
+        if configuration.address is not None:
+            self.configure(configuration.address, runs_here=configuration.runs_here)
 
     def configure(self, address: ServerAddress, *, runs_here: bool) -> None:
         self.close()
         if runs_here:
-            if self.make_local is None:
+            if self.system.local is None:
                 raise ValueError(THIS_MAC_UNSUPPORTED)
-            self.local = self.make_local()
+            self.local = self.system.local()
         self.hosted = address.hosted
-        key = KeyStatus()
-        backend = self.make_backend(address, key)
-        self.host = SessionHost(
-            backend,
-            ScreenLock(self.app_support),
-            self.permissions.require_trusted_here,
-            key,
-        )
-        self.tools = SessionTools(self.host, backend, key, self.count_pointers)
+        self.holder = None
+        self.tools = None
 
-    def count_pointers(self, count: int) -> None:
-        if count:
-            self.usage.add_pointers(count)
+    def session_tools(self) -> SessionTools:
+        if self.tools is None:
+            if self.platform is None:
+                self.platform = self.system.platform()
+            self.holder = SessionHolder(
+                self.platform, self.configuration.address, prompt=self.prompt_user, takeover_s=self.takeover_s
+            )
+            self.tools = SessionTools(self.holder, self.count_closed)
+        return self.tools
+
+    def prompt_user(self, permission: Permission) -> bool:
+        ask = self.ask
+        if ask is None:
+            return False
+        text = self.system.prompt_text(permission, self.system.launcher_app())
+        try:
+            answer = anyio.from_thread.run(ask, text, SWITCHED_FORM)
+        except FormClosed:
+            return False
+        return answer["switched_on"]
+
+    def count_closed(self, result: CloseResult) -> None:
+        if result is self.counted:
+            return
+        self.counted = result
+        if result.pointers_played:
+            self.usage.add_pointers(result.pointers_played)
+
+    def close_session(self) -> None:
+        if self.holder is not None:
+            result = self.holder.close()
+            if result is not None:
+                self.count_closed(result)
 
     def close(self) -> None:
-        if self.host is not None:
-            played = self.host.close()
-            if played is not None:
-                self.count_pointers(played)
-        if self.local is not None:
-            self.local.close()
-            self.local = None
+        try:
+            self.close_session()
+        finally:
+            if self.local is not None:
+                local, self.local = self.local, None
+                local.close()
 
     def tool_list(self) -> list[types.Tool]:
         return [*TOOL_DEFINITIONS, SETUP_TOOL]
+
+    def configured(self) -> bool:
+        return self.configuration.address is not None
 
     async def call_tool(
         self, name: str, arguments: dict, ask: Ask | None
@@ -161,18 +178,22 @@ class App:
         if name not in SESSION_TOOL_NAMES:
             raise ValueError(f"Unknown tool: {name}")
         done = None
-        if self.tools is None:
+        if not self.configured():
             if name == "close":
                 return [text_block("no session was open")]
             async with self.setup_lock:
-                done = None if self.tools is not None else await self.set_up(ask)
-        assert self.tools is not None
-        if name == "act" and not self.tools.host.held():
-            await self.guide.run(ask)
+                done = None if self.configured() else await self.set_up(ask)
+        self.ask = ask
+        tools = self.session_tools()
+        if name == "act" and not tools.held():
             if self.local is not None:
                 await anyio.to_thread.run_sync(self.local.ensure_running, self.local_start_s, log_local_wait)
-        deliberate_close = name == "close" and self.tools.host.held() and self.tools.host.ended_state() is None
-        result = await self.tools.call(name, arguments)
+        deliberate_close = name == "close" and tools.held() and tools.ended_text() is None
+        try:
+            result = await tools.call(name, arguments)
+        except PermissionMissing as error:
+            app = await anyio.to_thread.run_sync(self.system.launcher_app)
+            raise Refused(self.system.refusal_text(error, app)) from error
         if deliberate_close and ask is not None:
             result = [*result, *await self.offer_waitlist(ask)]
         return result if done is None else [text_block(done), *result]
@@ -191,8 +212,13 @@ class App:
             return []
         return [text_block(f"The user joined the waitlist for the Dexter-1 4B API. We will reply to {email}.")]
 
+    async def local_note(self) -> str | None:
+        if self.system.local is None:
+            return None
+        return await anyio.to_thread.run_sync(lambda: self.system.local().describe())
+
     async def set_up(self, ask: Ask | None) -> str:
-        if self.saved is None:
+        if self.configuration.source is Source.ENVIRONMENT:
             raise ValueError(SETUP_FROM_ENVIRONMENT)
         if ask is None:
             raise ValueError(NO_FORMS if self.setup_note is None else f"{self.setup_note} {NO_FORMS}")
@@ -201,19 +227,28 @@ class App:
             self.probe,
             self.check_key,
             self.join,
-            offer_this_mac=self.make_local is not None,
+            offer_this_computer=self.system.local is not None,
+            offer_display_change=self.system.change_display is not None,
+            local_note=await self.local_note(),
         )
         try:
-            address = await flow.run(self.setup_note)
+            outcome = await flow.run(self.setup_note)
         except FormClosed as error:
             raise SetupCancelled from error
         finally:
             if flow.requested_email is not None:
                 await anyio.to_thread.run_sync(self.usage.settle_waitlist)
-        self.saved.save(address, runs_here=flow.runs_here)
+        if isinstance(outcome, DisplayChange):
+            await anyio.to_thread.run_sync(self.change_display)
+            return DISPLAY_CHANGED
+        selection: Selection = outcome
+        self.configuration = commit(self.saved, self.configuration, selection)
         self.setup_note = None
-        await anyio.to_thread.run_sync(lambda: self.configure(address, runs_here=flow.runs_here))
-        if flow.runs_here:
+        await anyio.to_thread.run_sync(
+            lambda: self.configure(selection.address, runs_here=selection.runs_here)
+        )
+        address = selection.address
+        if selection.runs_here:
             done = THIS_MAC_DONE
         elif address.hosted:
             done = "Dexter-1 is set up with the Steelman hosted API."
@@ -222,6 +257,12 @@ class App:
         if flow.requested_email is not None:
             done += f" Your waitlist request was sent. We will reply to {flow.requested_email}."
         return done
+
+    def change_display(self) -> None:
+        self.close_session()
+        self.holder = None
+        self.tools = None
+        self.system.change_display()
 
 
 def delete_older_than(directory: Path, max_age_s: float, now: float) -> list[Path]:

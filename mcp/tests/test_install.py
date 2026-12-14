@@ -1,5 +1,7 @@
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -19,15 +21,18 @@ PYPROJECTS = (
     "interfaces/pyproject.toml",
     "client/pyproject.toml",
     "client_mac/pyproject.toml",
+    "client_windows/pyproject.toml",
+    "client_linux/pyproject.toml",
+    "setup/pyproject.toml",
     "mcp/pyproject.toml",
 )
 
 IMPORT_ALL = textwrap.dedent(
     """
     import importlib, importlib.metadata, json, pkgutil, sys
-    import dexter_client, dexter_mac, dexter_mcp
+    import dexter_client, dexter_mac, dexter_mcp, dexter_setup
 
-    names = [m.name for p in (dexter_client, dexter_mac, dexter_mcp) for m in pkgutil.walk_packages(p.__path__, p.__name__ + ".")]
+    names = [m.name for p in (dexter_client, dexter_mac, dexter_mcp, dexter_setup) for m in pkgutil.walk_packages(p.__path__, p.__name__ + ".")]
     for name in names:
         importlib.import_module(name)
     distributions = sorted(d.metadata["Name"].lower().replace("_", "-") for d in importlib.metadata.distributions())
@@ -66,12 +71,14 @@ def test_iv1_every_module_imports_in_an_empty_environment_without_model_dependen
             str(MCP_DIR),
             str(REPO_DIR / "client"),
             str(REPO_DIR / "client_mac"),
+            str(REPO_DIR / "setup"),
             str(REPO_DIR / "interfaces"),
         ]
     )
     answer = json.loads(run([str(python), "-I", "-c", IMPORT_ALL], cwd=tmp_path).stdout)
     assert "dexter_mcp.server" in answer["modules"]
-    assert "dexter_client.legacy.session" in answer["modules"]
+    assert "dexter_setup.local_server" in answer["modules"]
+    assert "dexter_mcp.platforms" in answer["modules"]
     assert "dexter_mac.capture" in answer["modules"]
     assert {"vla_client", "vla_protocol"} <= set(answer["top_level"])
     forbidden_found = [
@@ -84,23 +91,39 @@ DIRECT_URLS = textwrap.dedent(
     """
     import importlib.metadata, json
 
-    print(json.dumps({name: json.loads(importlib.metadata.distribution(name).read_text("direct_url.json")) for name in ("dexter-client", "dexter-interfaces", "dexter-mac")}))
+    print(json.dumps({name: json.loads(importlib.metadata.distribution(name).read_text("direct_url.json")) for name in ("dexter-client", "dexter-interfaces", "dexter-mac", "dexter-setup")}))
     """
 )
 
 
+def snapshot_of_the_working_tree(target: Path) -> tuple[Path, str]:
+    target.mkdir()
+    listed = run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=REPO_DIR).stdout
+    for name in filter(None, listed.split("\0")):
+        source = REPO_DIR / name
+        if source.is_file():
+            (target / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target / name)
+    identity = ["-c", "user.name=snapshot", "-c", "user.email=snapshot@example.com"]
+    run(["git", "init", "-q"], cwd=target)
+    run(["git", "add", "-A"], cwd=target)
+    run(["git", *identity, "commit", "-q", "-m", "snapshot"], cwd=target)
+    return target, run(["git", "rev-parse", "HEAD"], cwd=target).stdout.strip()
+
+
 @pytest.mark.integration
 def test_installing_the_mcp_from_a_git_subdirectory_takes_its_siblings_from_the_same_commit(tmp_path):
-    commit = run(["git", "rev-parse", "HEAD"], cwd=REPO_DIR).stdout.strip()
+    repo, commit = snapshot_of_the_working_tree(tmp_path / "snapshot")
     env_dir = tmp_path / "empty-env"
     run(["uv", "venv", "--python", PYTHON_VERSION, str(env_dir)])
     python = env_dir / "bin" / "python"
-    run(["uv", "pip", "install", "--python", str(python), f"dexter-mcp @ git+file://{REPO_DIR}@{commit}#subdirectory=mcp"])
+    run(["uv", "pip", "install", "--python", str(python), f"dexter-mcp @ git+file://{repo}@{commit}#subdirectory=mcp"])
     sources = json.loads(run([str(python), "-I", "-c", DIRECT_URLS], cwd=tmp_path).stdout)
     assert {name: (source["vcs_info"]["commit_id"], source["subdirectory"]) for name, source in sources.items()} == {
         "dexter-client": (commit, "client"),
         "dexter-interfaces": (commit, "interfaces"),
         "dexter-mac": (commit, "client_mac"),
+        "dexter-setup": (commit, "setup"),
     }
 
 
@@ -159,3 +182,39 @@ def test_the_installed_capture_child_launches_and_restarts_after_it_is_killed(tm
     assert answer["numbers"][1] > answer["numbers"][0]
     assert answer["pids"][0] != answer["pids"][1]
     assert len(answer["restarts"]) == 1
+
+
+EXAMPLES = MCP_DIR / "tests" / "clean_install_examples.py"
+FAKE_SERVER = REPO_DIR / "interfaces" / "tests" / "fakes.py"
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(sys.platform != "darwin", reason="the examples run on the Mac platform")
+def test_a_clean_install_of_the_client_and_the_mac_package_runs_both_examples_against_a_fake_server(tmp_path):
+    wheels = tmp_path / "wheels"
+    for package in ("dexter-interfaces", "dexter-client", "dexter-mac"):
+        run(["uv", "build", "--wheel", "--package", package, "--out-dir", str(wheels)], cwd=REPO_DIR)
+    env_dir = tmp_path / "clean-env"
+    run(["uv", "venv", "--python", PYTHON_VERSION, str(env_dir)])
+    python = env_dir / "bin" / "python"
+    run(
+        ["uv", "pip", "install", "--python", str(python), "--find-links", str(wheels)]
+        + ["dexter-interfaces", "dexter-client", "dexter-mac"]
+    )
+    home = tmp_path / "home"
+    home.mkdir()
+    work = tmp_path / "work"
+    work.mkdir()
+    done = run(
+        [str(python), "-I", str(EXAMPLES), str(FAKE_SERVER)],
+        cwd=work,
+        env={"HOME": str(home), "PATH": os.environ["PATH"]},
+    )
+    answer = json.loads(done.stdout.strip().splitlines()[-1])
+    if "skipped" in answer:
+        pytest.skip(answer["skipped"])
+    assert Path(answer["package"]).is_relative_to(env_dir)
+    assert answer["gesture"] == "released"
+    assert answer["batch"] == "complete"
+    assert answer["batch_pointers"] == ["released", "released"]
+    assert answer["recorded_input"][1] > answer["recorded_input"][0] > 0
