@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from enum import Enum
 from typing import Protocol, runtime_checkable
 
@@ -28,3 +28,22 @@ class PermissionMissing(Exception):
         self.recovery = recovery
         names = " and ".join(permission.value for permission in self.missing)
         super().__init__(f"{names} {'is' if len(self.missing) == 1 else 'are'} missing. {recovery}")
+
+
+MANUAL_RECOVERY = "Grant the access in the system settings or the desktop prompt, then open the session again."
+
+
+def ensure_permissions(permissions: Permissions, prompt: Callable[[Permission], bool] | None = None) -> None:
+    requested: set[Permission] = set()
+    prompted: set[Permission] = set()
+    while missing := permissions.missing():
+        permission = missing[0]
+        if permission not in requested:
+            requested.add(permission)
+            permissions.request(permission)
+        elif prompt is not None and permission not in prompted:
+            prompted.add(permission)
+            if not prompt(permission):
+                raise PermissionMissing(missing, MANUAL_RECOVERY)
+        else:
+            raise PermissionMissing(missing, MANUAL_RECOVERY)

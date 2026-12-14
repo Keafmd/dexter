@@ -9,8 +9,24 @@ DISPLAY = Rect(0, 0, 1000, 800)
 
 
 class FakeDesktop:
-    def __init__(self, fail_after_chars: int | None = None) -> None:
+    def __init__(
+        self,
+        fail_after_chars: int | None = None,
+        drag_step_s: float = 0.001,
+        drag_error: Exception | None = None,
+        drag_error_step: int = 3,
+        order: list[str] | None = None,
+        windows: tuple[WindowInfo, ...] = (),
+    ) -> None:
         self.fail_after_chars = fail_after_chars
+        self.drag_step_s = drag_step_s
+        self.drag_error = drag_error
+        self.drag_error_step = drag_error_step
+        self.order = order
+        self.windows = windows
+        self.drag_started = Event()
+        self.type_gate: Event | None = None
+        self.type_started = Event()
         self.events: list[tuple] = []
         self.held_buttons: list[ButtonName] = []
         self.held_keys: list[str] = []
@@ -20,7 +36,7 @@ class FakeDesktop:
         return (DISPLAY,)
 
     def list_windows(self) -> tuple[WindowInfo, ...]:
-        return ()
+        return self.windows
 
     def position(self) -> ScreenPoint:
         return self.where
@@ -51,19 +67,27 @@ class FakeDesktop:
         self.move(start, stopped)
         self.held_buttons.append("left")
         self.events.append(("down", "left", 1))
+        self.drag_started.set()
         last = start
         try:
-            for point in drag_path(start, end):
+            for index, point in enumerate(drag_path(start, end)):
                 if stopped.is_set():
                     return
+                if self.drag_error is not None and index == self.drag_error_step:
+                    raise self.drag_error
                 self.where = last = point
                 self.events.append(("drag", point))
-                stopped.wait(0.001)
+                stopped.wait(self.drag_step_s)
         finally:
             self.held_buttons.remove("left")
             self.events.append(("up", "left", last))
+            if self.order is not None:
+                self.order.append("drag_end")
 
     def type_text(self, text: str, stopped: Event) -> None:
+        self.type_started.set()
+        if self.type_gate is not None:
+            self.type_gate.wait(10)
         for index, character in enumerate(text):
             if stopped.is_set():
                 return
@@ -86,6 +110,8 @@ class FakeDesktop:
                 self.events.append(("release", key))
 
     def release_all(self) -> None:
+        if self.order is not None:
+            self.order.append("release_all")
         self.held_buttons.clear()
         self.held_keys.clear()
 
