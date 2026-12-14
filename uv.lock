@@ -327,8 +327,8 @@ source = { editable = "client_mac" }
 dependencies = [
     { name = "dexter-client" },
     { name = "dexter-interfaces" },
-    { name = "mss" },
-    { name = "pynput" },
+    { name = "mss", marker = "sys_platform == 'darwin'" },
+    { name = "pynput", marker = "sys_platform == 'darwin'" },
     { name = "pyobjc-framework-applicationservices", marker = "sys_platform == 'darwin'" },
     { name = "pyobjc-framework-coremedia", marker = "sys_platform == 'darwin'" },
     { name = "pyobjc-framework-libdispatch", marker = "sys_platform == 'darwin'" },
@@ -340,8 +340,8 @@ dependencies = [
 requires-dist = [
     { name = "dexter-client", editable = "client" },
     { name = "dexter-interfaces", editable = "interfaces" },
-    { name = "mss", specifier = ">=10.2,<11" },
-    { name = "pynput", specifier = ">=1.7,<2" },
+    { name = "mss", marker = "sys_platform == 'darwin'", specifier = ">=10.2,<11" },
+    { name = "pynput", marker = "sys_platform == 'darwin'", specifier = ">=1.7,<2" },
     { name = "pyobjc-framework-applicationservices", marker = "sys_platform == 'darwin'", specifier = ">=12.0,<13" },
     { name = "pyobjc-framework-coremedia", marker = "sys_platform == 'darwin'", specifier = ">=12.0,<13" },
     { name = "pyobjc-framework-libdispatch", marker = "sys_platform == 'darwin'", specifier = ">=12.0,<13" },
