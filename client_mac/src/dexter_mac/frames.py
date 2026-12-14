@@ -6,29 +6,20 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import ExitStack, contextmanager
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from typing import IO, BinaryIO
 
-import mss
 import numpy as np
-import Quartz
-from pynput import keyboard
-from pynput.keyboard import Controller as KeyboardController
 
+from dexter_mac.config import CHILD_MODULE
 from vla_client.config import (
-    CHILD_LAUNCH_AND_EXIT_S,
-    CHILD_MODULE,
-    COMPLETION_TIMEOUT_S,
     HELD_FRAME_NUMBER,
     NO_FRAME_HELD,
-    NORMAL_WINDOW_LAYER,
     PIXEL_CHANNELS,
     RECORD_HEADER,
     REPLY_TIMEOUT_S,
-    SCK_FIRST_FRAME_TIMEOUT_S,
     START_BUDGET_S,
     START_JITTER_S,
     START_TIMEOUT_S,
@@ -40,173 +31,15 @@ from vla_client.screen import (
     JPEG_QUALITY,
     CaptureLost,
     CaptureRestart,
-    MouseCommand,
     PixelFrameSource,
-    ScreenPoint,
     ScreenRecordingOff,
     ScreenStream,
     StreamEndedBySystem,
     StreamFrame,
-    WindowInfo,
-    sizeable,
 )
 from vla_protocol import Rect
 
 log = logging.getLogger(__name__)
-
-PynputKey = keyboard.Key | keyboard.KeyCode
-
-
-def resolve_key(name: str) -> PynputKey:
-    if name in keyboard.Key.__members__:
-        return keyboard.Key[name]
-    if len(name) == 1:
-        return keyboard.KeyCode.from_char(name)
-    raise ValueError(f"unknown key {name!r}; use a pynput Key name or one character")
-
-
-def resolve_keys(names: Sequence[str]) -> list[PynputKey]:
-    if not names:
-        raise ValueError("no keys given")
-    return [resolve_key(name) for name in names]
-
-
-def monitor_rect(monitor: dict) -> Rect:
-    return Rect(monitor["left"], monitor["top"], monitor["width"], monitor["height"])
-
-
-def window_info(window: dict) -> WindowInfo:
-    bounds = window["kCGWindowBounds"]
-    rect = Rect(int(bounds["X"]), int(bounds["Y"]), int(bounds["Width"]), int(bounds["Height"]))
-    return WindowInfo(
-        int(window["kCGWindowNumber"]),
-        window.get("kCGWindowOwnerName", "") or "",
-        window.get("kCGWindowName", "") or "",
-        rect,
-    )
-
-
-class MacDesktop:
-    def __init__(self) -> None:
-        self.keys = KeyboardController()
-        self.held_keys: list[PynputKey] = []
-        self.held_keys_lock = threading.Lock()
-        self.left_down = False
-        self.right_down = False
-        self.last_commanded_point: ScreenPoint | None = None
-
-    def display_rects(self) -> tuple[Rect, ...]:
-        with mss.MSS() as source:
-            return tuple(monitor_rect(monitor) for monitor in source.monitors[1:])
-
-    def list_windows(self) -> tuple[WindowInfo, ...]:
-        options = Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements
-        listed = Quartz.CGWindowListCopyWindowInfo(options, Quartz.kCGNullWindowID)
-        normal = [w for w in listed if w.get("kCGWindowLayer", 0) == NORMAL_WINDOW_LAYER]
-        return sizeable([window_info(window) for window in normal])
-
-    def position(self) -> ScreenPoint:
-        location = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
-        return ScreenPoint(int(location.x), int(location.y))
-
-    def apply(self, command: MouseCommand) -> None:
-        self.move_pointer(command.position)
-        if command.left_down != self.left_down:
-            self.post_button(
-                Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp, Quartz.kCGMouseButtonLeft, command.left_down
-            )
-            self.left_down = command.left_down
-        if command.right_down != self.right_down:
-            self.post_button(
-                Quartz.kCGEventRightMouseDown,
-                Quartz.kCGEventRightMouseUp,
-                Quartz.kCGMouseButtonRight,
-                command.right_down,
-            )
-            self.right_down = command.right_down
-        if command.scroll_ticks:
-            self.scroll(command.scroll_ticks)
-
-    def move_pointer(self, point: ScreenPoint) -> None:
-        self.last_commanded_point = point
-        if self.left_down:
-            self.post_mouse(Quartz.kCGEventLeftMouseDragged, point, Quartz.kCGMouseButtonLeft)
-        elif self.right_down:
-            self.post_mouse(Quartz.kCGEventRightMouseDragged, point, Quartz.kCGMouseButtonRight)
-        else:
-            self.post_mouse(Quartz.kCGEventMouseMoved, point, Quartz.kCGMouseButtonLeft)
-
-    def post_button(self, down_event: int, up_event: int, button: int, down: bool) -> None:
-        self.post_mouse(down_event if down else up_event, self.commanded_point(), button)
-
-    def commanded_point(self) -> ScreenPoint:
-        if self.last_commanded_point is None:
-            raise RuntimeError("a button edge or scroll needs a commanded point first")
-        return self.last_commanded_point
-
-    def post_mouse(self, event_type: int, point: ScreenPoint, button: int) -> None:
-        event = Quartz.CGEventCreateMouseEvent(None, event_type, (point.x, point.y), button)
-        Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
-
-    def scroll(self, ticks: int) -> None:
-        point = self.commanded_point()
-        event = Quartz.CGEventCreateScrollWheelEvent(None, Quartz.kCGScrollEventUnitLine, 1, ticks)
-        Quartz.CGEventSetLocation(event, (point.x, point.y))
-        Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
-
-    def release_all(self) -> None:
-        if self.left_down:
-            self.post_button(Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp, Quartz.kCGMouseButtonLeft, False)
-            self.left_down = False
-        if self.right_down:
-            self.post_button(
-                Quartz.kCGEventRightMouseDown, Quartz.kCGEventRightMouseUp, Quartz.kCGMouseButtonRight, False
-            )
-            self.right_down = False
-        with self.held_keys_lock:
-            held = list(self.held_keys)
-        self.release_keys(held)
-
-    def type_text(self, text: str, stopped: threading.Event) -> None:
-        for index, character in enumerate(text):
-            if stopped.is_set():
-                return
-            try:
-                self.keys.type(character)
-            except KeyboardController.InvalidCharacterException as error:
-                raise ValueError(
-                    f"cannot type {character!r} at position {index}; the {index} characters before it were typed"
-                ) from error
-
-    def press_keys(self, keys: Sequence[str], stopped: threading.Event) -> None:
-        if stopped.is_set():
-            return
-        with self.pressed(keys):
-            pass
-
-    @contextmanager
-    def pressed(self, keys: Sequence[str]) -> Iterator[None]:
-        pressed: list[PynputKey] = []
-        try:
-            for key in resolve_keys(keys):
-                self.keys.press(key)
-                with self.held_keys_lock:
-                    self.held_keys.append(key)
-                pressed.append(key)
-            yield
-        finally:
-            self.release_keys(pressed)
-
-    def release_keys(self, keys: list[PynputKey]) -> None:
-        with ExitStack() as releases:
-            for key in keys:
-                releases.callback(self.release_key, key)
-
-    def release_key(self, key: PynputKey) -> None:
-        self.keys.release(key)
-        with self.held_keys_lock:
-            if key in self.held_keys:
-                self.held_keys.remove(key)
 
 
 class RecordKind(Enum):

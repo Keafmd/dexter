@@ -13,8 +13,8 @@ import objc
 import Quartz
 import ScreenCaptureKit as SCK
 
-from vla_client.config import QUEUE_DEPTH
-from vla_client.mac import COMPLETION_TIMEOUT_S, SCK_FIRST_FRAME_TIMEOUT_S, STREAM_FPS, run_child
+from dexter_mac.frames import run_child
+from vla_client.config import COMPLETION_TIMEOUT_S, QUEUE_DEPTH, SCK_FIRST_FRAME_TIMEOUT_S, STREAM_FPS
 from vla_client.screen import (
     FrameSlot,
     NotStarted,
