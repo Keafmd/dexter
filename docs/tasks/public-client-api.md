@@ -686,6 +686,7 @@ All live runs use the local MLX server on the Mac with the model dexter-1-0.8b. 
 - Linux X11 in Docker, Xephyr inside Xvfb with openbox, wheels installed with `uv pip`, script `tmp/x11live/live_x11.py`: the model pointer clicked "Beta" in xmessage, which printed Beta. A second pointer moving through Xvfb outside XTEST ended the batch with `UserTookControl`.
 - Linux X11 typing failed: `type_text("dexter live")` and Enter reached an xterm as an empty line. pynput dropped every character and raised nothing.
 - Linux install failed on stock Ubuntu 24.04: `dexter-linux` depends on pynput, pynput depends on evdev, and evdev builds from source with gcc and kernel headers. The X11 runs above exclude evdev with a uv override until the fix lands.
+- After lane `pca/xtest`, Linux X11 passes in full: the three wheels install with `uv pip` into an image with no compiler, the model pointer clicks Beta, `type_text` and Enter put "dexter live" into the xterm, and the second pointer ends the batch with `UserTookControl`. Log `tmp/x11live/run5.log`.
 
 ## Conclusion
 

@@ -25,7 +25,7 @@ jobs:
       - name: Install the X server, the window manager and the build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential python3-dev xvfb xauth x11-utils openbox xserver-xephyr
+          sudo apt-get install -y --no-install-recommends build-essential python3-dev xvfb xauth x11-utils openbox xserver-xephyr xterm xdotool
       - run: uv sync --frozen --package dexter-linux --group dev
       - name: Start Xvfb and the window manager
         run: |
