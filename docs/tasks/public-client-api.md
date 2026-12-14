@@ -687,6 +687,7 @@ All live runs use the local MLX server on the Mac with the model dexter-1-0.8b. 
 - Linux X11 typing failed: `type_text("dexter live")` and Enter reached an xterm as an empty line. pynput dropped every character and raised nothing.
 - Linux install failed on stock Ubuntu 24.04: `dexter-linux` depends on pynput, pynput depends on evdev, and evdev builds from source with gcc and kernel headers. The X11 runs above exclude evdev with a uv override until the fix lands.
 - After lane `pca/xtest`, Linux X11 passes in full: the three wheels install with `uv pip` into an image with no compiler, the model pointer clicks Beta, `type_text` and Enter put "dexter live" into the xterm, and the second pointer ends the batch with `UserTookControl`. Log `tmp/x11live/run5.log`.
+- Windows launcher, without Windows: PowerShell 7.4 on arm64 Linux parses `run-dexter-mcp.ps1`. A copy with test pins, a local wheel server and a shim in place of `uv.exe` downloads and hash-checks the six wheels, writes the overrides file, passes the arguments and passes standard input through `Start-Process -NoNewWindow`. Linux paths give empty wheel URLs there, so the check feeds Windows paths to `[Uri]`, which gives `file:///C:/Users/Kevin%20Gosse/...`. uv installs from such percent-encoded file URLs with `#sha256` fragments. Standard input and output passthrough on real Windows is still unproven.
 
 ## Conclusion
 
