@@ -21,3 +21,6 @@ jobs:
       - run: uv sync
       - run: uv run pytest -q client_windows/tests
       - run: uv run pytest -q client/tests --ignore=client/tests/test_file_lock.py
+      - run: uv run pytest -q tests/test_windows_launcher.py -rs
+        env:
+          DEXTER_REQUIRE_POWERSHELL: "1"
