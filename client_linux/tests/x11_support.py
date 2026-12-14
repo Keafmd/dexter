@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 
@@ -195,3 +196,40 @@ def nested_display() -> Iterator[Nested]:
 
         wait_until(mapped, f"the Xephyr window of {inner} on {outer}")
         yield Nested(inner, (found[0].rect.x, found[0].rect.y), desktop)
+
+
+def xdotool(display_name: str, *arguments: str) -> str:
+    if shutil.which("xdotool") is None:
+        unavailable("xdotool is not installed")
+    result = subprocess.run(
+        ["xdotool", *arguments],
+        env={**os.environ, "DISPLAY": display_name},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+@contextmanager
+def line_reader(display_name: str, output: Path) -> Iterator[str]:
+    if shutil.which("xterm") is None:
+        unavailable("xterm is not installed")
+    script = f'IFS= read -r line; printf %s "$line" > "{output}"'
+    process = subprocess.Popen(
+        ["xterm", "-display", display_name, "-geometry", "60x5+0+0", "-e", "sh", "-c", script],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        found: list[str] = []
+
+        def mapped() -> bool:
+            found[:] = xdotool(display_name, "search", "--onlyvisible", "--class", "xterm").split()
+            return bool(found)
+
+        wait_until(mapped, f"the xterm window on {display_name}", SERVER_START_S)
+        yield found[0]
+    finally:
+        process.terminate()
+        process.wait(SERVER_STOP_S)

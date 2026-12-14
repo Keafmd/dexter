@@ -13,7 +13,6 @@ dependencies = [
     "dexter-interfaces",
     "python-xlib>=0.33,<1; sys_platform == 'linux'",
     "mss>=10.2,<11; sys_platform == 'linux'",
-    "pynput>=1.7,<2; sys_platform == 'linux'",
     "jeepney>=0.9,<1; sys_platform == 'linux'",
 ]
 
