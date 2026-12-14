@@ -75,19 +75,30 @@ class FakePlatform:
         self.watch_error: Exception | None = None
         self.permissions_error: Exception | None = None
         self.frame_source = object()
+        self.inside_permissions = False
+        self.watch_failure: Exception | None = None
+
+    def require_permissions(self, what: str) -> None:
+        if not self.inside_permissions:
+            raise RuntimeError(f"{what} needs platform.permissions() first")
 
     def desktop(self):
+        self.require_permissions("desktop")
         return self.fake_desktop
 
     def capture(self):
+        self.require_permissions("capture")
         return self.frame_source
 
     def watch_mouse(self, callback, on_failure) -> FakeWatch:
+        self.require_permissions("watch_mouse")
         self.order.append("watch_start")
         if self.watch_error is not None:
             raise self.watch_error
         watch = FakeWatch(callback, on_failure, self.order)
         self.watches.append(watch)
+        if self.watch_failure is not None:
+            watch.fail(self.watch_failure)
         return watch
 
     def screen_lock(self) -> FakeLock:
@@ -98,7 +109,9 @@ class FakePlatform:
         self.order.append("permissions_enter")
         if self.permissions_error is not None:
             raise self.permissions_error
+        self.inside_permissions = True
         try:
             yield self.fake_permissions
         finally:
+            self.inside_permissions = False
             self.order.append("permissions_exit")

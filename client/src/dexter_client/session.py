@@ -30,11 +30,20 @@ from dexter_client.config import (
     READY_POLL_S,
     STOP_WITHIN_S,
 )
-from dexter_client.errors import Cancelled, NotReady, SessionEnded, TakeoverLost, UserTookControl
+from dexter_client.errors import (
+    Cancelled,
+    KeyRefused,
+    NotReady,
+    PermissionMissing,
+    SessionEnded,
+    TakeoverLost,
+    UserTookControl,
+    key_refused,
+)
 from dexter_client.events import BatchResult, BatchStatus, Report
 from dexter_client.frame import Frame, ImageLimits, make_frame
 from dexter_client.mouse import ButtonName
-from dexter_client.permissions import Permission, PermissionMissing, ensure_permissions
+from dexter_client.permissions import Permission, ensure_permissions
 from dexter_client.platform import MouseWatch, Platform
 from dexter_client.player import Batch, Player
 from vla_client.config import KEY_REFUSED_STATUSES
@@ -43,7 +52,6 @@ from vla_client.session import (
     ENDED_PHASES,
     EndRule,
     HostedApi,
-    KeyRefused,
     Phase,
     PointerEnd,
     Refused,
@@ -53,6 +61,7 @@ from vla_client.session import (
     View,
     read_detail,
 )
+from vla_client.session import KeyRefused as ServerKeyRefused
 from vla_protocol import Rect
 
 log = logging.getLogger(__name__)
@@ -99,14 +108,20 @@ class Resources:
 
     def __init__(self) -> None:
         self.steps: list[tuple[str, Callable[[], None]]] = []
+        self.guard = threading.Lock()
 
     def add(self, name: str, step: Callable[[], None]) -> None:
-        self.steps.append((name, step))
+        with self.guard:
+            self.steps.append((name, step))
+
+    def pop(self) -> tuple[str, Callable[[], None]] | None:
+        with self.guard:
+            return self.steps.pop() if self.steps else None
 
     def release(self) -> list[Exception]:
         errors: list[Exception] = []
-        while self.steps:
-            name, step = self.steps.pop()
+        while (popped := self.pop()) is not None:
+            name, step = popped
             try:
                 step()
             except Exception as error:
@@ -156,10 +171,18 @@ class DexterSession:
         self.resources.add("mouse watch", self.stop_watch)
         self.resources.add("held input", self.release_input)
         self.watch = self.platform.watch_mouse(self.user_mouse, self.watch_failed)
+        self.require_not_ending()
         api = None if not address.hosted else KeyWatchingApi(address.url, address.key, self.note_refusal)
         self.thin = make_thin_session(self.platform, address, self.desktop, self.platform.capture(), api)
         self.thin.open()
+        self.require_not_ending()
         self.player = Player(Controls(self.thin, self.desktop), self.error_for, self.end_by)
+
+    def require_not_ending(self) -> None:
+        with self.guard:
+            ending, reason = self.ending, self.reason
+        if ending:
+            raise reason if reason is not None else SessionEnded(self.state())
 
     def unlock(self, lock) -> None:
         if not self.input_stopped:
@@ -189,8 +212,8 @@ class DexterSession:
         if self.refusal is not None:
             return self.refusal
         failure = None if self.thin is None else self.thin.open_failure()
-        if isinstance(failure, KeyRefused):
-            return failure
+        if isinstance(failure, ServerKeyRefused):
+            return key_refused(failure)
         return SessionEnded(state)
 
     @property

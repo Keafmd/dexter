@@ -1,6 +1,8 @@
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from enum import Enum
 from typing import Protocol, runtime_checkable
+
+from dexter_client.errors import PermissionMissing
 
 
 class Permission(Enum):
@@ -17,17 +19,6 @@ class Permissions(Protocol):
     def missing(self) -> list[Permission]: ...
 
     def request(self, permission: Permission) -> None: ...
-
-
-class PermissionMissing(Exception):
-
-    def __init__(self, missing: Sequence[Permission], recovery: str) -> None:
-        if not missing:
-            raise ValueError("PermissionMissing needs at least one missing permission")
-        self.missing = tuple(missing)
-        self.recovery = recovery
-        names = " and ".join(permission.value for permission in self.missing)
-        super().__init__(f"{names} {'is' if len(self.missing) == 1 else 'are'} missing. {recovery}")
 
 
 MANUAL_RECOVERY = "Grant the access in the system settings or the desktop prompt, then open the session again."

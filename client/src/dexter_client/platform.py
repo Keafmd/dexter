@@ -3,9 +3,20 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
+from dexter_client.errors import ScreenBusy
 from dexter_client.permissions import Permissions
 from vla_client.screen import Desktop, FrameSource
 from vla_protocol import Platform as ProtocolPlatform
+
+__all__ = [
+    "Holder",
+    "MouseWatch",
+    "Platform",
+    "ScreenBusy",
+    "ScreenLock",
+    "UserMouseHandler",
+    "WatchFailureHandler",
+]
 
 UserMouseHandler = Callable[[float], None]
 WatchFailureHandler = Callable[[Exception], None]
@@ -15,19 +26,6 @@ WatchFailureHandler = Callable[[Exception], None]
 class Holder:
     pid: int
     started_at: str
-
-
-class ScreenBusy(Exception):
-
-    def __init__(self, holder: Holder | None) -> None:
-        self.holder = holder
-        if holder is None:
-            super().__init__("Another VLA session holds the screen. Its holder did not write its process id yet.")
-        else:
-            super().__init__(
-                f"Another VLA session holds the screen: process {holder.pid}, started {holder.started_at}. "
-                "Close that session first."
-            )
 
 
 class MouseWatch(Protocol):

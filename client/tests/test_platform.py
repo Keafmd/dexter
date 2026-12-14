@@ -6,6 +6,7 @@ from fake_desktop import DISPLAY, FakeDesktop
 
 from dexter_client.permissions import Permission, Permissions
 from dexter_client.platform import MouseWatch, Platform, ScreenLock
+from dexter_client.session import open_session
 from vla_client.screen import Desktop, ScreenPoint
 from vla_protocol import Platform as ProtocolPlatform
 
@@ -110,3 +111,21 @@ def test_cancel_between_key_presses_releases_the_pressed_keys():
 
 def test_the_display_is_one_rect():
     assert FakeDesktop().display_rects() == (DISPLAY,)
+
+
+def test_session_start_walks_a_platform_in_the_documented_order(fake_platform, thin_factory, local_address):
+    session = open_session(fake_platform, local_address)
+    try:
+        assert fake_platform.order[:4] == ["lock_acquire", "permissions_enter", "watch_start", "thin_open"]
+        assert fake_platform.inside_permissions
+    finally:
+        session.close()
+    assert not fake_platform.inside_permissions
+
+
+@pytest.mark.parametrize("operation", ["desktop", "capture", "watch_mouse"])
+def test_the_strict_fake_refuses_an_operation_outside_the_permissions_context(fake_platform, operation):
+    call = getattr(fake_platform, operation)
+    arguments = (lambda at: None, lambda error: None) if operation == "watch_mouse" else ()
+    with pytest.raises(RuntimeError, match=r"platform\.permissions\(\) first"):
+        call(*arguments)

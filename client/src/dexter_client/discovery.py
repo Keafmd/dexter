@@ -4,7 +4,9 @@ from dataclasses import dataclass
 import httpx
 
 from dexter_client.address import API_SCHEME, ServerAddress
-from vla_client.session import HostedApi, KeyRefused, ProbeOutcome, ProbeResult, probe_server
+from dexter_client.errors import KeyRefused, key_refused
+from vla_client.session import HostedApi, ProbeOutcome, ProbeResult, probe_server
+from vla_client.session import KeyRefused as ServerKeyRefused
 
 HOSTED_URL = "https://api.steelmanlabs.com"
 DEFAULT_LOCAL_URL = "ws://127.0.0.1:8765/ws"
@@ -49,7 +51,10 @@ def discover(url: str, key: str | None = None, *, probe: Probe = probe_server) -
 
 
 def check_hosted_key(url: str, key: str, *, transport: httpx.BaseTransport | None = None) -> None:
-    HostedApi(url, key, transport).models()
+    try:
+        HostedApi(url, key, transport).models()
+    except ServerKeyRefused as error:
+        raise key_refused(error) from error
 
 
 def verify_address(
@@ -76,7 +81,7 @@ def refusal_of(url: str, key: str | None, probe: Probe, check_hosted: CheckHoste
             return KeyRefusal(url, "the hosted API needs a key")
         try:
             check_hosted(url, key)
-        except KeyRefused as error:
+        except ServerKeyRefused as error:
             return KeyRefusal(url, str(error))
         return None
     found = discover(url, key, probe=probe)

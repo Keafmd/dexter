@@ -1,10 +1,20 @@
-from vla_client.session import KeyRefused, SessionState
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
+from vla_client.session import KeyRefused as ServerKeyRefused
+from vla_client.session import SessionState
+
+if TYPE_CHECKING:
+    from dexter_client.permissions import Permission
+    from dexter_client.platform import Holder
 
 __all__ = [
     "BatchEnded",
     "Cancelled",
     "KeyRefused",
     "NotReady",
+    "PermissionMissing",
+    "ScreenBusy",
     "SessionBusy",
     "SessionEnded",
     "SessionError",
@@ -16,6 +26,40 @@ __all__ = [
 
 class SessionError(Exception):
     pass
+
+
+class KeyRefused(ServerKeyRefused, SessionError):
+    pass
+
+
+def key_refused(error: ServerKeyRefused) -> KeyRefused:
+    if isinstance(error, KeyRefused):
+        return error
+    return KeyRefused(str(error), error.status_code)
+
+
+class ScreenBusy(SessionError):
+
+    def __init__(self, holder: "Holder | None") -> None:
+        self.holder = holder
+        if holder is None:
+            super().__init__("Another VLA session holds the screen. Its holder did not write its process id yet.")
+        else:
+            super().__init__(
+                f"Another VLA session holds the screen: process {holder.pid}, started {holder.started_at}. "
+                "Close that session first."
+            )
+
+
+class PermissionMissing(SessionError):
+
+    def __init__(self, missing: "Sequence[Permission]", recovery: str) -> None:
+        if not missing:
+            raise ValueError("PermissionMissing needs at least one missing permission")
+        self.missing = tuple(missing)
+        self.recovery = recovery
+        names = " and ".join(permission.value for permission in self.missing)
+        super().__init__(f"{names} {'is' if len(self.missing) == 1 else 'are'} missing. {recovery}")
 
 
 class SessionBusy(SessionError):

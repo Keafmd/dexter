@@ -3,7 +3,6 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from dexter_client.permissions import Permission, PermissionMissing
 from dexter_client.platform import MouseWatch, ScreenLock, UserMouseHandler, WatchFailureHandler
 from dexter_linux.lock import screen_lock
 from dexter_linux.wayland import config
@@ -50,9 +49,9 @@ class WaylandPlatform:
     def require_link(self, what: str) -> Link:
         link = self.link
         if link is None:
-            raise PermissionMissing(
-                [Permission.SCREEN_SHARING, Permission.REMOTE_CONTROL],
-                f"{what} needs an approved Wayland session. {self.recovery()}",
+            raise RuntimeError(
+                f"{what} needs an open Wayland session. Enter platform.permissions() first. "
+                "One WaylandPlatform serves one session at a time."
             )
         return link
 
