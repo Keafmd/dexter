@@ -31,6 +31,7 @@ from dexter_client import (
     ServerAddress,
     SessionBusy,
     SessionEnded,
+    SessionError,
     SessionHolder,
     StaleFrame,
     StepsNotPlayed,
@@ -56,6 +57,7 @@ from vla_client.session import (
     SessionState,
     ThinSession,
 )
+from vla_client.session import KeyRefused as ServerKeyRefused
 from vla_protocol import Rect
 
 SCREEN_RECORDING = Permission.SCREEN_RECORDING
@@ -343,7 +345,7 @@ def test_connect_raises_key_refused_when_the_hosted_api_refuses_the_key(fake_pla
 
     def factory(platform, address, desktop, frames, api):
         api.http = httpx.Client(base_url=api.base_url, transport=refusing)
-        with pytest.raises(KeyRefused):
+        with pytest.raises(ServerKeyRefused):
             api.models()
         thin = FakeThin(desktop, fake_platform.order)
         thin.set_state(SessionState(Phase.FAILED, "the API refused the key: bad key"))
@@ -929,3 +931,41 @@ def test_importing_the_client_leaves_quartz_unloaded():
         check=False,
     )
     assert done.returncode == 0, done.stderr
+
+
+def test_every_error_the_public_api_raises_is_a_session_error():
+    assert issubclass(ScreenBusy, SessionError)
+    assert issubclass(PermissionMissing, SessionError)
+    assert issubclass(KeyRefused, SessionError)
+    assert issubclass(KeyRefused, ServerKeyRefused)
+    assert issubclass(TakeoverLost, SessionError)
+
+
+def test_a_failed_watch_during_start_makes_connect_raise_its_reason_and_hold_nothing(
+    fake_platform, thin_factory, local_address
+):
+    cause = RuntimeError("the watcher died")
+    fake_platform.watch_failure = cause
+    with pytest.raises(TakeoverLost) as error:
+        connect(fake_platform, local_address, ready_within_s=5)
+    assert error.value.cause is cause
+    for thread in threading.enumerate():
+        if thread.name == "dexter-teardown":
+            thread.join(5)
+    assert not fake_platform.lock_state.held
+    assert fake_platform.order[-1] == "lock_release"
+    assert fake_platform.order.count("lock_release") == 1
+    assert fake_platform.order.count("permissions_exit") == 1
+    assert thin_factory.made == []
+
+
+def test_a_server_key_refusal_reaches_the_caller_as_a_session_error(fake_platform, thin_factory, local_address):
+    def refuse(thin):
+        thin.failure = ServerKeyRefused("the session key is wrong", 401)
+        thin.set_state(SessionState(Phase.FAILED, "the session key is wrong"))
+
+    thin_factory.configure = refuse
+    with pytest.raises(SessionError) as error:
+        connect(fake_platform, local_address, ready_within_s=5)
+    assert isinstance(error.value, KeyRefused)
+    assert error.value.status_code == 401

@@ -44,13 +44,21 @@ def test_the_screen_lock_is_the_shared_linux_lock(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("operation", ["desktop", "capture", "watch"])
-def test_every_operation_before_approval_raises_permission_missing(operation):
+def test_every_operation_before_approval_names_the_call_order(operation):
     platform, bus = make()
     attempt = (lambda: platform.watch_mouse(lambda at: None, lambda error: None)) if operation == "watch" else getattr(platform, operation)
-    with platform.permissions(), pytest.raises(PermissionMissing) as caught:
+    with platform.permissions(), pytest.raises(RuntimeError, match=r"platform\.permissions\(\) first") as caught:
         attempt()
-    assert caught.value.missing == (Permission.SCREEN_SHARING, Permission.REMOTE_CONTROL)
+    assert not isinstance(caught.value, PermissionMissing)
     assert bus.calls == []
+
+
+@pytest.mark.parametrize("operation", ["desktop", "capture", "watch"])
+def test_every_operation_outside_the_permissions_context_names_the_call_order(operation):
+    platform, _ = make()
+    attempt = (lambda: platform.watch_mouse(lambda at: None, lambda error: None)) if operation == "watch" else getattr(platform, operation)
+    with pytest.raises(RuntimeError, match="one session at a time"):
+        attempt()
 
 
 def test_opening_runs_permissions_then_the_child_and_watcher_then_capture(monkeypatch):
@@ -133,7 +141,7 @@ def test_a_denied_prompt_leaves_nothing_open_and_a_new_context_can_try_again():
             permissions.request(Permission.SCREEN_SHARING)
         assert permissions.missing()
         assert platform.link is None
-        with pytest.raises(PermissionMissing, match="cancelled the start request"):
+        with pytest.raises(RuntimeError, match="platform.permissions"):
             platform.desktop()
     with platform.permissions() as permissions:
         permissions.request(Permission.SCREEN_SHARING)
