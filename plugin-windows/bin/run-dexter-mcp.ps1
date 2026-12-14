@@ -98,7 +98,7 @@ function Install-Wheels {
             Remove-Item -LiteralPath $wheel -Force
             throw "the download of $name does not match its pinned sha256"
         }
-        $url = ([Uri]$wheel).AbsoluteUri + "#sha256=$($sha256.ToLowerInvariant())"
+        $url = [Uri]::new($wheel, [UriKind]::Absolute).AbsoluteUri + "#sha256=$($sha256.ToLowerInvariant())"
         $lines += "$package @ $url"
         if ($package -eq 'dexter-mcp') { $mcpRequirement = "dexter-mcp @ $url" }
     }
