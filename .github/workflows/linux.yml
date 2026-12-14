@@ -26,7 +26,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential python3-dev xvfb xauth x11-utils openbox xserver-xephyr xterm xdotool
-      - run: uv sync --frozen --package dexter-linux --group dev
+      - run: uv sync --frozen --package dexter-adapter-linux --group dev
       - name: Start Xvfb and the window manager
         run: |
           mkdir -p "$RUNNER_TEMP/runtime"
@@ -47,7 +47,7 @@ jobs:
       - name: Test capture, input, click, watch and permissions on X11
         shell: bash
         run: |
-          uv run --no-sync pytest client_linux/tests/test_lock.py client_linux/tests/test_package.py client_linux/tests/test_x11_*.py -q -rs | tee pytest.log
+          uv run --no-sync pytest tests/adapters/linux/test_lock.py tests/adapters/linux/test_package.py tests/adapters/linux/test_x11_*.py -q -rs | tee pytest.log
           if grep -qiE '[0-9]+ skipped' pytest.log; then
             echo "A skipped test counts as a failure here." >&2
             exit 1

@@ -6,12 +6,12 @@
   "plugins": [
     {
       "name": "dexter",
-      "source": "./plugin",
+      "source": "./plugins/dexter",
       "description": "VLA sessions that click, type and scroll on your own Mac or Linux screen with Dexter-1"
     },
     {
       "name": "dexter-windows",
-      "source": "./plugin-windows",
+      "source": "./plugins/dexter-windows",
       "description": "VLA sessions that click, type and scroll on your own Windows screen with Dexter-1"
     }
   ]

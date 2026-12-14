@@ -6,51 +6,50 @@ dependencies = []
 
 [dependency-groups]
 dev = [
+    "build",
+    "hatchling",
     "import-linter",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
     "ruff==0.15.6",
     "dexter-client",
     "dexter-interfaces",
-    "dexter-linux",
-    "dexter-mac",
+    "dexter-adapter-linux",
+    "dexter-adapter-mac",
     "dexter-mcp",
     "dexter-setup",
-    "dexter-windows",
+    "dexter-adapter-windows",
 ]
 
 [tool.uv.sources]
 dexter-client = { workspace = true }
 dexter-interfaces = { workspace = true }
-dexter-linux = { workspace = true }
-dexter-mac = { workspace = true }
+dexter-adapter-linux = { workspace = true }
+dexter-adapter-mac = { workspace = true }
 dexter-mcp = { workspace = true }
 dexter-setup = { workspace = true }
-dexter-windows = { workspace = true }
+dexter-adapter-windows = { workspace = true }
 
 [tool.uv.workspace]
-members = ["interfaces", "client", "client_mac", "client_windows", "client_linux", "setup", "mcp"]
+members = ["src/interfaces", "src/client", "src/adapters/mac", "src/adapters/windows", "src/adapters/linux", "src/setup", "src/mcp"]
 
 [tool.pytest.ini_options]
 testpaths = [
-    "interfaces/tests",
-    "client/tests",
-    "client_mac/tests",
-    "client_windows/tests",
-    "client_linux/tests",
-    "setup/tests",
-    "mcp/tests",
-    "tests",
+    "tests/interfaces",
+    "tests/client",
+    "tests/adapters",
+    "tests/setup",
+    "tests/mcp",
 ]
 addopts = "--import-mode=importlib -m 'not integration'"
-pythonpath = ["client/tests", "client_linux/tests", "interfaces/tests"]
+pythonpath = ["."]
 markers = ["integration: installs the package into a fresh environment"]
 asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff]
 target-version = "py311"
 line-length = 120
-extend-exclude = ["tmp", "interfaces", "server/src/dexter_model"]
+extend-exclude = ["tmp", "src/interfaces", "src/server/dexter_model"]
 
 [tool.ruff.lint]
 preview = true
@@ -79,9 +78,9 @@ known-first-party = [
     "vla_protocol",
     "vla_client",
     "dexter_client",
-    "dexter_mac",
-    "dexter_windows",
-    "dexter_linux",
+    "dexter_adapter_mac",
+    "dexter_adapter_windows",
+    "dexter_adapter_linux",
     "dexter_setup",
     "dexter_mcp",
     "dexter_server",
@@ -93,9 +92,9 @@ root_packages = [
     "vla_protocol",
     "vla_client",
     "dexter_client",
-    "dexter_mac",
-    "dexter_windows",
-    "dexter_linux",
+    "dexter_adapter_mac",
+    "dexter_adapter_windows",
+    "dexter_adapter_linux",
     "dexter_setup",
     "dexter_mcp",
 ]
@@ -108,9 +107,9 @@ source_modules = ["vla_protocol"]
 forbidden_modules = [
     "vla_client",
     "dexter_client",
-    "dexter_mac",
-    "dexter_windows",
-    "dexter_linux",
+    "dexter_adapter_mac",
+    "dexter_adapter_windows",
+    "dexter_adapter_linux",
     "dexter_setup",
     "dexter_mcp",
     "dexter_server",
@@ -125,9 +124,9 @@ source_modules = [
     "vla_protocol",
     "vla_client",
     "dexter_client",
-    "dexter_mac",
-    "dexter_windows",
-    "dexter_linux",
+    "dexter_adapter_mac",
+    "dexter_adapter_windows",
+    "dexter_adapter_linux",
     "dexter_setup",
     "dexter_mcp",
 ]
@@ -135,16 +134,16 @@ forbidden_modules = ["dexter_server", "dexter_model", "torch", "transformers", "
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-name = "The client imports no platform, setup or plugin package"
+name = "The client imports no adapter, setup or plugin package"
 type = "forbidden"
 source_modules = ["vla_client", "dexter_client"]
-forbidden_modules = ["dexter_mac", "dexter_windows", "dexter_linux", "dexter_setup", "dexter_mcp", "mcp"]
+forbidden_modules = ["dexter_adapter_mac", "dexter_adapter_windows", "dexter_adapter_linux", "dexter_setup", "dexter_mcp", "mcp"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-name = "A platform imports neither setup nor the plugin"
+name = "An adapter imports neither setup nor the plugin"
 type = "forbidden"
-source_modules = ["dexter_mac", "dexter_windows", "dexter_linux"]
+source_modules = ["dexter_adapter_mac", "dexter_adapter_windows", "dexter_adapter_linux"]
 forbidden_modules = ["dexter_setup", "dexter_mcp"]
 allow_indirect_imports = true
 

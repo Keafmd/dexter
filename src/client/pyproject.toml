@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "dexter-client"
+version = "0.1.0"
+description = "Runs Dexter-1 gestures and batches through an adapter that the caller selects"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = [
+    "dexter-interfaces",
+    "pillow>=10",
+]
+
+[tool.uv.sources]
+dexter-interfaces = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["dexter_client"]

@@ -41,7 +41,7 @@ On Windows, add `dexter-windows@dexter` instead.
 
 ```
 pi install git:github.com/Steelman-Labs/dexter
-pi mcp add dexter --env DEXTER_SERVER_URL=ws://127.0.0.1:8765/ws -- sh ~/.pi/agent/git/github.com/Steelman-Labs/dexter/plugin/bin/run-dexter-mcp.sh ~/.pi/agent/dexter ~/.pi/agent/git/github.com/Steelman-Labs/dexter/plugin
+pi mcp add dexter --env DEXTER_SERVER_URL=ws://127.0.0.1:8765/ws -- sh ~/.pi/agent/git/github.com/Steelman-Labs/dexter/plugins/dexter/bin/run-dexter-mcp.sh ~/.pi/agent/dexter ~/.pi/agent/git/github.com/Steelman-Labs/dexter/plugin
 ```
 
 Add `--env DEXTER_API_KEY=<key>` when a key is required.
@@ -49,8 +49,8 @@ Add `--env DEXTER_API_KEY=<key>` when a key is required.
 #### What the launchers need
 
 - macOS: the launcher installs the plugin with `uv` from this repository. Grant Screen Recording and Accessibility when macOS asks.
-- Windows: Windows x64 and nothing beyond PowerShell. Windows on ARM is not supported, because the screen capture package has no ARM64 build. The launcher downloads a pinned `uv`, Python 3.13 and the release wheels into the plugin data folder and checks each download against its sha256.
-- Linux: `curl` or `wget`, `sha256sum` and `tar`. The launcher downloads the same pinned files as on Windows. No compiler or `git` is needed. The Linux wheels need glibc 2.39 or newer, such as Ubuntu 24.04, on x86_64 or aarch64.
+- Windows: Windows x64 and nothing beyond PowerShell. Windows on ARM is not supported, because the screen capture package has no ARM64 build. The launcher downloads a pinned `uv`, Python 3.13 and the release wheels into the plugin data folder.
+- Linux: `curl` or `wget`, `sha256sum` and `tar`. The launcher downloads the same files as on Windows. No compiler or `git` is needed. The Linux wheels need glibc 2.39 or newer, such as Ubuntu 24.04, on x86_64 or aarch64.
 
 #### Linux desktops
 
@@ -114,43 +114,43 @@ The setup form of the plugin can also install and run this server for you on Win
 
 ## Using Dexter from Python
 
-The `dexter-client` package drives Dexter-1 from your own program, with your own planner and without the MCP. Install it with the package for your system: `dexter-mac`, `dexter-windows` or `dexter-linux`. The release attaches all of them as wheels:
+The `dexter-client` package drives Dexter-1 from your own program, with your own planner and without the MCP. Install it with the package for your system: `dexter-adapter-mac`, `dexter-adapter-windows` or `dexter-adapter-linux`. The release attaches all of them as wheels:
 ```
 V=0.1.0
 R=https://github.com/Steelman-Labs/dexter/releases/download/v$V
-uv pip install "$R/dexter_interfaces-$V-py3-none-any.whl" "$R/dexter_client-$V-py3-none-any.whl" "$R/dexter_mac-$V-py3-none-any.whl"
+uv pip install "$R/dexter_interfaces-$V-py3-none-any.whl" "$R/dexter_client-$V-py3-none-any.whl" "$R/dexter_adapter_mac-$V-py3-none-any.whl"
 ```
 
-Set `V` to the release you install. On Windows, install `dexter_windows-$V-py3-none-any.whl` in place of the Mac wheel. On Linux, install `dexter_linux-$V-py3-none-manylinux_2_39_x86_64.whl`, or the `aarch64` wheel.
+Set `V` to the release you install. On Windows, install `dexter_adapter_windows-$V-py3-none-any.whl` in place of the Mac wheel. On Linux, install `dexter_adapter_linux-$V-py3-none-manylinux_2_39_x86_64.whl`, or the `aarch64` wheel.
 
 One gesture, then a batch:
 ```python
 from dexter_client import Pointer, ServerAddress, connect
-from dexter_mac import MacPlatform
+from dexter_adapter_mac import MacAdapter
 
 address = ServerAddress("ws://127.0.0.1:8765/ws", None)
-with connect(MacPlatform(), address) as session:
+with connect(MacAdapter(), address) as session:
     window = session.windows()[0].id
     session.pointer('Click the "Save" button', window)
     batch = session.submit([Pointer('Click "File" in the menu bar', window), Pointer('Click "Export"', window)])
     result = batch.wait()
 ```
 
-- Pick the platform for your system: `MacPlatform` from `dexter_mac`, `WindowsPlatform` from `dexter_windows`, and `X11Platform` or `WaylandPlatform` from `dexter_linux`. `WaylandPlatform` takes a store with `load`, `replace` and `clear` for the portal restore token.
+- Pick the adapter for your system: `MacAdapter` from `dexter_adapter_mac`, `WindowsAdapter` from `dexter_adapter_windows`, and `X11Adapter` or `WaylandAdapter` from `dexter_adapter_linux`. `WaylandAdapter` takes a store with `load`, `replace` and `clear` for the portal restore token.
 - For the hosted server, use `ServerAddress("https://api.steelmanlabs.com", key)`.
 - The hosted server ends a session after 300 seconds without activity. Call `session.keepalive()` when your planner thinks longer than that.
 - When the user moves the mouse during a step, the session ends with `UserTookControl`. When Dexter can no longer watch the user's mouse, it ends with `TakeoverLost`. Open a new session to go on.
 - Only one session holds the screen at a time. A second one raises `ScreenBusy`.
 - A missing system permission raises `PermissionMissing` with what is missing and how to grant it.
 - Every error the client raises is a `SessionError`, so `except SessionError` catches `ScreenBusy`, `PermissionMissing`, `KeyRefused`, `UserTookControl` and `TakeoverLost`.
-- One platform instance serves one session at a time. `connect` drives it in order: it takes the screen lock, enters `permissions()`, then asks for `desktop()`, `capture()` and `watch_mouse()`. A custom caller that skips `permissions()` gets a `RuntimeError`.
+- One adapter instance serves one session at a time. `connect` drives it in order: it takes the screen lock, enters `permissions()`, then asks for `desktop()`, `capture()` and `watch_mouse()`. A custom caller that skips `permissions()` gets a `RuntimeError`.
 
 ## Development
 
 ```
 uv sync
 uv run pytest
-cd server && uv sync && uv run pytest
+cd src/server && uv sync && uv run pytest
 ```
 
 ## License
