@@ -155,10 +155,10 @@ class FakeDesktop:
     def release_all(self) -> None:
         self.released += 1
 
-    def type_text(self, text: str) -> None:
+    def type_text(self, text: str, stopped) -> None:
         self.typed.append(text)
 
-    def press_keys(self, keys) -> None:
+    def press_keys(self, keys, stopped) -> None:
         self.keys.append(list(keys))
 
 

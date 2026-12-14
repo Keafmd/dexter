@@ -202,13 +202,13 @@ def test_actions_before_ready_are_refused_and_keys_play_after(session_on):
     with pytest.raises(Refused, match="wait for 'session ready'"):
         session.play_pointer("click", None, 5.0, threading.Event())
     with pytest.raises(Refused):
-        session.send_keys(["a"])
+        session.send_keys(["a"], threading.Event())
     with FakeSessionServer() as server:
         desktop = FakeDesktop()
         opened = ready(session_on(ready_api(server.url), desktop))
-        opened.send_keys(["cmd", "a"])
-        opened.type_text("hello")
-        opened.scroll(10.4, 20.6, -3)
+        opened.send_keys(["cmd", "a"], threading.Event())
+        opened.type_text("hello", threading.Event())
+        opened.scroll(10.4, 20.6, -3, threading.Event())
         assert (desktop.keys, desktop.typed) == ([["cmd", "a"]], ["hello"])
         command = desktop.mouse.applied[-1]
         assert (command.position.x, command.position.y, command.scroll_ticks) == (10, 21, -3)

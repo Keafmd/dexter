@@ -9,8 +9,8 @@ from fakes import FakeBackend
 from helpers import wait_until
 from memory_keyring import memory_keyring
 
-from dexter_client.config import HOSTED_URL, KEYCHAIN_ACCOUNT, KEYCHAIN_SERVICE, SETUP_FILE
-from dexter_client.permissions import (
+from dexter_client.legacy.config import HOSTED_URL, KEYCHAIN_ACCOUNT, KEYCHAIN_SERVICE, SETUP_FILE
+from dexter_client.legacy.permissions import (
     MacPermissions,
     Permission,
     PermissionMissing,
@@ -18,9 +18,9 @@ from dexter_client.permissions import (
     find_launcher_app,
     refusal_text,
 )
-from dexter_client.player import Change, Pointer, Step
-from dexter_client.session import KeyRefusedError, ScreenBusy, ScreenLock
-from dexter_client.setup import LocalServer, LocalServerError, SavedSetup, ServerAddress, server_command
+from dexter_client.legacy.player import Change, Pointer, Step
+from dexter_client.legacy.session import KeyRefusedError, ScreenBusy, ScreenLock
+from dexter_client.legacy.setup import LocalServer, LocalServerError, SavedSetup, ServerAddress, server_command
 from vla_client.session import (
     FixedEndpoint,
     HostedApi,
@@ -136,7 +136,7 @@ HOLDER_SCRIPT = textwrap.dedent(
     """
     import sys, time
     from pathlib import Path
-    from dexter_client.session import ScreenLock
+    from dexter_client.legacy.session import ScreenLock
     lock = ScreenLock(Path(sys.argv[1]))
     lock.acquire()
     print("held", flush=True)
@@ -197,7 +197,7 @@ def test_a_failed_probe_raises_with_its_stderr():
 
 
 def test_a_probe_that_never_answers_raises(monkeypatch):
-    monkeypatch.setattr("dexter_client.permissions.PYOBJC_IMPORT_AND_EXIT_S", 0.05)
+    monkeypatch.setattr("dexter_client.legacy.permissions.PYOBJC_IMPORT_AND_EXIT_S", 0.05)
     with pytest.raises(RuntimeError, match="did not answer"):
         MacPermissions(probe_command("import time; time.sleep(5)")).missing()
 
@@ -280,7 +280,7 @@ class ProbeAfter:
 
 @pytest.fixture(autouse=True)
 def quick_polls(monkeypatch):
-    monkeypatch.setattr("dexter_client.setup.LOCAL_SERVER_POLL_S", 0.01)
+    monkeypatch.setattr("dexter_client.legacy.setup.LOCAL_SERVER_POLL_S", 0.01)
 
 
 def test_the_server_starts_and_is_ready_when_the_probe_finds_it(tmp_path):

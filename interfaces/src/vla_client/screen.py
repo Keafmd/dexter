@@ -6,7 +6,8 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import Enum
-from typing import Protocol
+from threading import Event
+from typing import Literal, Protocol, runtime_checkable
 
 import numpy as np
 from PIL import Image
@@ -147,6 +148,10 @@ class WindowInfo:
         return f"{self.owner} - {self.title}" if self.title else self.owner
 
 
+ButtonName = Literal["left", "right"]
+
+
+@runtime_checkable
 class Desktop(Protocol):
     def display_rects(self) -> tuple[Rect, ...]: ...
 
@@ -156,11 +161,17 @@ class Desktop(Protocol):
 
     def apply(self, command: MouseCommand) -> None: ...
 
+    def move(self, to: ScreenPoint, stopped: Event) -> None: ...
+
+    def click(self, at: ScreenPoint, button: ButtonName, count: int, stopped: Event) -> None: ...
+
+    def drag(self, start: ScreenPoint, end: ScreenPoint, stopped: Event) -> None: ...
+
     def release_all(self) -> None: ...
 
-    def type_text(self, text: str) -> None: ...
+    def type_text(self, text: str, stopped: Event) -> None: ...
 
-    def press_keys(self, keys: Sequence[str]) -> None: ...
+    def press_keys(self, keys: Sequence[str], stopped: Event) -> None: ...
 
 
 def sizeable(windows: list[WindowInfo]) -> tuple[WindowInfo, ...]:

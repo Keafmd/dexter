@@ -171,11 +171,11 @@ class Session(Protocol):
         end_rule: EndRule = EndRule.RELEASE,
     ) -> PointerEnd: ...
 
-    def send_keys(self, keys: list[str]) -> None: ...
+    def send_keys(self, keys: list[str], stopped: threading.Event) -> None: ...
 
-    def type_text(self, text: str) -> None: ...
+    def type_text(self, text: str, stopped: threading.Event) -> None: ...
 
-    def scroll(self, x: float, y: float, notches: int) -> None: ...
+    def scroll(self, x: float, y: float, notches: int, stopped: threading.Event) -> None: ...
 
     def frame(self, view: View | None) -> bytes: ...
 
@@ -1678,16 +1678,18 @@ class ThinSession:
             connection.close()
             self.on_close(connection, CloseInfo(None, f"the session end failed: {error}"))
 
-    def send_keys(self, keys: list[str]) -> None:
+    def send_keys(self, keys: list[str], stopped: threading.Event) -> None:
         self.require_ready("press_key")
-        self.desktop.press_keys(keys)
+        self.desktop.press_keys(keys, stopped)
 
-    def type_text(self, text: str) -> None:
+    def type_text(self, text: str, stopped: threading.Event) -> None:
         self.require_ready("type")
-        self.desktop.type_text(text)
+        self.desktop.type_text(text, stopped)
 
-    def scroll(self, x: float, y: float, notches: int) -> None:
+    def scroll(self, x: float, y: float, notches: int, stopped: threading.Event) -> None:
         self.require_ready("scroll")
+        if stopped.is_set():
+            return
         self.desktop.apply(MouseCommand(ScreenPoint(round(x), round(y)), False, False, notches))
 
     def frame(self, view: View | None) -> bytes:

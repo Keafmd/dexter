@@ -167,16 +167,20 @@ class MacDesktop:
             held = list(self.held_keys)
         self.release_keys(held)
 
-    def type_text(self, text: str) -> None:
-        try:
-            self.keys.type(text)
-        except KeyboardController.InvalidCharacterException as error:
-            index, character = error.args
-            raise ValueError(
-                f"cannot type {character!r} at position {index}; the {index} characters before it were typed"
-            ) from error
+    def type_text(self, text: str, stopped: threading.Event) -> None:
+        for index, character in enumerate(text):
+            if stopped.is_set():
+                return
+            try:
+                self.keys.type(character)
+            except KeyboardController.InvalidCharacterException as error:
+                raise ValueError(
+                    f"cannot type {character!r} at position {index}; the {index} characters before it were typed"
+                ) from error
 
-    def press_keys(self, keys: Sequence[str]) -> None:
+    def press_keys(self, keys: Sequence[str], stopped: threading.Event) -> None:
+        if stopped.is_set():
+            return
         with self.pressed(keys):
             pass
 

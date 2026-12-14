@@ -6,8 +6,8 @@ from typing import Annotated, Literal
 import anyio
 from pydantic import BaseModel, Field
 
-from dexter_client.config import MAX_CLICK_COUNT, MAX_WAIT_S
-from dexter_client.player import (
+from dexter_client.legacy.config import MAX_CLICK_COUNT, MAX_WAIT_S
+from dexter_client.legacy.player import (
     Action,
     Change,
     Click,
@@ -24,7 +24,7 @@ from dexter_client.player import (
     Wait,
     require_wait,
 )
-from dexter_client.session import Backend, KeyStatus, SessionHost
+from dexter_client.legacy.session import Backend, KeyStatus, SessionHost
 from dexter_mcp.config import (
     DEFAULT_WAIT_S,
     ID_PATTERN,

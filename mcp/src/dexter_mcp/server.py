@@ -13,10 +13,10 @@ from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 from mcp.shared.context import RequestContext
 
-from dexter_client.config import LOG_RETENTION_S
-from dexter_client.permissions import MacPermissions, find_launcher_app
-from dexter_client.session import Backend, KeyStatus, ScreenLock, SessionHost
-from dexter_client.setup import LocalServer, SavedSetup, ServerAddress, Usage
+from dexter_client.legacy.config import LOG_RETENTION_S
+from dexter_client.legacy.permissions import MacPermissions, find_launcher_app
+from dexter_client.legacy.session import Backend, KeyStatus, ScreenLock, SessionHost
+from dexter_client.legacy.setup import LocalServer, SavedSetup, ServerAddress, Usage
 from dexter_mcp.config import (
     DISTRIBUTION,
     INSTRUCTIONS,

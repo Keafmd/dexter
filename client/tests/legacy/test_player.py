@@ -6,9 +6,9 @@ from fakes import DISPLAY, NOTES, FakeBackend, FakeSession, FakeUserMouse, jpeg_
 from helpers import wait_until
 from PIL import Image
 
-from dexter_client.config import DRAG_STEPS, HAND_STOPPED_GAP_S, IMAGE_MAX_SIDE, SHOWN_SIDE, TOOK_CONTROL
-from dexter_client.mouse import MacMouse
-from dexter_client.player import (
+from dexter_client.legacy.config import HAND_STOPPED_GAP_S, IMAGE_MAX_SIDE, SHOWN_SIDE, TOOK_CONTROL
+from dexter_client.legacy.mouse import MacMouse
+from dexter_client.legacy.player import (
     Action,
     Batch,
     Change,
@@ -26,6 +26,7 @@ from dexter_client.player import (
     news_line,
     shown_size,
 )
+from dexter_client.mouse import DRAG_STEPS
 from vla_client.screen import ScreenPoint
 from vla_client.session import EndRule, Phase, PointerHow, SessionState
 from vla_protocol import Rect

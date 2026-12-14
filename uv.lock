@@ -17,7 +17,11 @@ resolution-markers = [
 members = [
     "dexter-client",
     "dexter-interfaces",
+    "dexter-linux",
+    "dexter-mac",
     "dexter-mcp",
+    "dexter-setup",
+    "dexter-windows",
     "dexter-workspace",
 ]
 
@@ -261,24 +265,34 @@ wheels = [
 [[package]]
 name = "dexter-client"
 version = "0.1.0"
-source = { editable = "client_mac" }
+source = { editable = "client" }
 dependencies = [
-    { name = "dexter-interfaces", extra = ["mac"] },
-    { name = "keyring" },
+    { name = "dexter-interfaces" },
+    { name = "keyring", marker = "sys_platform == 'darwin'" },
+    { name = "mss", marker = "sys_platform == 'darwin'" },
     { name = "pillow" },
-    { name = "pydantic-settings" },
+    { name = "pydantic-settings", marker = "sys_platform == 'darwin'" },
+    { name = "pynput", marker = "sys_platform == 'darwin'" },
     { name = "pyobjc-framework-applicationservices", marker = "sys_platform == 'darwin'" },
+    { name = "pyobjc-framework-coremedia", marker = "sys_platform == 'darwin'" },
+    { name = "pyobjc-framework-libdispatch", marker = "sys_platform == 'darwin'" },
     { name = "pyobjc-framework-quartz", marker = "sys_platform == 'darwin'" },
+    { name = "pyobjc-framework-screencapturekit", marker = "sys_platform == 'darwin'" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "dexter-interfaces", extras = ["mac"], editable = "interfaces" },
-    { name = "keyring", specifier = ">=25,<26" },
+    { name = "dexter-interfaces", editable = "interfaces" },
+    { name = "keyring", marker = "sys_platform == 'darwin'", specifier = ">=25,<26" },
+    { name = "mss", marker = "sys_platform == 'darwin'", specifier = ">=10.2,<11" },
     { name = "pillow", specifier = ">=10" },
-    { name = "pydantic-settings", specifier = ">=2.2,<3" },
+    { name = "pydantic-settings", marker = "sys_platform == 'darwin'", specifier = ">=2.2,<3" },
+    { name = "pynput", marker = "sys_platform == 'darwin'", specifier = ">=1.7,<2" },
     { name = "pyobjc-framework-applicationservices", marker = "sys_platform == 'darwin'", specifier = ">=12.0,<13" },
+    { name = "pyobjc-framework-coremedia", marker = "sys_platform == 'darwin'", specifier = ">=12.0,<13" },
+    { name = "pyobjc-framework-libdispatch", marker = "sys_platform == 'darwin'", specifier = ">=12.0,<13" },
     { name = "pyobjc-framework-quartz", marker = "sys_platform == 'darwin'", specifier = ">=12.0,<13" },
+    { name = "pyobjc-framework-screencapturekit", marker = "sys_platform == 'darwin'", specifier = ">=12.0,<13" },
 ]
 
 [[package]]
@@ -323,6 +337,58 @@ requires-dist = [
 provides-extras = ["mac"]
 
 [[package]]
+name = "dexter-linux"
+version = "0.1.0"
+source = { editable = "client_linux" }
+dependencies = [
+    { name = "dexter-client" },
+    { name = "dexter-interfaces" },
+    { name = "jeepney", marker = "sys_platform == 'linux'" },
+    { name = "mss", marker = "sys_platform == 'linux'" },
+    { name = "pynput", marker = "sys_platform == 'linux'" },
+    { name = "python-xlib", marker = "sys_platform == 'linux'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dexter-client", editable = "client" },
+    { name = "dexter-interfaces", editable = "interfaces" },
+    { name = "jeepney", marker = "sys_platform == 'linux'", specifier = ">=0.9,<1" },
+    { name = "mss", marker = "sys_platform == 'linux'", specifier = ">=10.2,<11" },
+    { name = "pynput", marker = "sys_platform == 'linux'", specifier = ">=1.7,<2" },
+    { name = "python-xlib", marker = "sys_platform == 'linux'", specifier = ">=0.33,<1" },
+]
+
+[[package]]
+name = "dexter-mac"
+version = "0.1.0"
+source = { editable = "client_mac" }
+dependencies = [
+    { name = "dexter-client" },
+    { name = "dexter-interfaces" },
+    { name = "mss" },
+    { name = "pynput" },
+    { name = "pyobjc-framework-applicationservices", marker = "sys_platform == 'darwin'" },
+    { name = "pyobjc-framework-coremedia", marker = "sys_platform == 'darwin'" },
+    { name = "pyobjc-framework-libdispatch", marker = "sys_platform == 'darwin'" },
+    { name = "pyobjc-framework-quartz", marker = "sys_platform == 'darwin'" },
+    { name = "pyobjc-framework-screencapturekit", marker = "sys_platform == 'darwin'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dexter-client", editable = "client" },
+    { name = "dexter-interfaces", editable = "interfaces" },
+    { name = "mss", specifier = ">=10.2,<11" },
+    { name = "pynput", specifier = ">=1.7,<2" },
+    { name = "pyobjc-framework-applicationservices", marker = "sys_platform == 'darwin'", specifier = ">=12.0,<13" },
+    { name = "pyobjc-framework-coremedia", marker = "sys_platform == 'darwin'", specifier = ">=12.0,<13" },
+    { name = "pyobjc-framework-libdispatch", marker = "sys_platform == 'darwin'", specifier = ">=12.0,<13" },
+    { name = "pyobjc-framework-quartz", marker = "sys_platform == 'darwin'", specifier = ">=12.0,<13" },
+    { name = "pyobjc-framework-screencapturekit", marker = "sys_platform == 'darwin'", specifier = ">=12.0,<13" },
+]
+
+[[package]]
 name = "dexter-mcp"
 version = "0.1.0"
 source = { editable = "mcp" }
@@ -333,8 +399,48 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dexter-client", editable = "client_mac" },
+    { name = "dexter-client", editable = "client" },
     { name = "mcp", specifier = ">=1.26,<2" },
+]
+
+[[package]]
+name = "dexter-setup"
+version = "0.1.0"
+source = { editable = "setup" }
+dependencies = [
+    { name = "dexter-client" },
+    { name = "dexter-interfaces" },
+    { name = "keyring" },
+    { name = "pydantic-settings" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dexter-client", editable = "client" },
+    { name = "dexter-interfaces", editable = "interfaces" },
+    { name = "keyring", specifier = ">=25,<26" },
+    { name = "pydantic-settings", specifier = ">=2.2,<3" },
+]
+
+[[package]]
+name = "dexter-windows"
+version = "0.1.0"
+source = { editable = "client_windows" }
+dependencies = [
+    { name = "dexter-client" },
+    { name = "dexter-interfaces" },
+    { name = "opencv-python", marker = "sys_platform == 'win32'" },
+    { name = "pynput", marker = "sys_platform == 'win32'" },
+    { name = "windows-capture", marker = "sys_platform == 'win32'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dexter-client", editable = "client" },
+    { name = "dexter-interfaces", editable = "interfaces" },
+    { name = "opencv-python", marker = "sys_platform == 'win32'", specifier = ">=4.10,<6" },
+    { name = "pynput", marker = "sys_platform == 'win32'", specifier = ">=1.7,<2" },
+    { name = "windows-capture", marker = "sys_platform == 'win32'", specifier = ">=2.0.1,<3" },
 ]
 
 [[package]]
@@ -345,8 +451,12 @@ source = { virtual = "." }
 [package.dev-dependencies]
 dev = [
     { name = "dexter-client" },
-    { name = "dexter-interfaces", extra = ["mac"] },
+    { name = "dexter-interfaces" },
+    { name = "dexter-linux" },
+    { name = "dexter-mac" },
     { name = "dexter-mcp" },
+    { name = "dexter-setup" },
+    { name = "dexter-windows" },
     { name = "import-linter" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -357,9 +467,13 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "dexter-client", editable = "client_mac" },
-    { name = "dexter-interfaces", extras = ["mac"], editable = "interfaces" },
+    { name = "dexter-client", editable = "client" },
+    { name = "dexter-interfaces", editable = "interfaces" },
+    { name = "dexter-linux", editable = "client_linux" },
+    { name = "dexter-mac", editable = "client_mac" },
     { name = "dexter-mcp", editable = "mcp" },
+    { name = "dexter-setup", editable = "setup" },
+    { name = "dexter-windows", editable = "client_windows" },
     { name = "import-linter" },
     { name = "pytest", specifier = ">=8.0.0" },
     { name = "pytest-asyncio", specifier = ">=0.23.0" },
@@ -976,6 +1090,21 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/99/3a/ab02c902cb380d0b950eccda4f0b67ac4f66ba490c98756d38adc4b3ccb5/numpy-2.5.5-cp315-cp315t-win32.whl", hash = "sha256:b5d08742de581c9eb61102768ccca125a2982913de399611b56981a07278de74", size = 6344124, upload-time = "2026-11-15T21:32:22.058Z" },
     { url = "https://files.pythonhosted.org/packages/fd/49/b04b1f12231e6fbcf26fd5e7949f629530e11c46a6fcd91923f61b017243/numpy-2.5.5-cp315-cp315t-win_amd64.whl", hash = "sha256:410eab02c6718cb42d06ccbb8604659f3522d2ce06ae70cacd5042092659f5af", size = 12898288, upload-time = "2026-11-15T21:32:23.871Z" },
     { url = "https://files.pythonhosted.org/packages/36/7b/935a5896b0bd441c6dd6da81f39bc5ebf8d5da891b7dcff768e1e1c088b5/numpy-2.5.5-cp315-cp315t-win_arm64.whl", hash = "sha256:b6ecbc1ff292c6799067d8064a4dd35cd25ba9d1a24aa41dd635d701691a49b5", size = 10891314, upload-time = "2026-11-15T21:32:26.357Z" },
+]
+
+[[package]]
+name = "opencv-python"
+version = "5.1.0.95"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and sys_platform == 'win32'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/24/a2/97d6867da049747d3cd39ddddbe31d421eec42a2f4edadd2e20d5a84b1da/opencv_python-5.1.0.95.tar.gz", hash = "sha256:3d4a901a458e9503c92610f237850cfc970c66b3f1cc94f45f2942715280ebab", size = 83412736, upload-time = "2026-11-17T18:18:58.78Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ae/f0/12cf2079221a98b7849645d2401197d35b66de6c3b4da57c9c9f2efe77fb/opencv_python-5.1.0.95-cp37-abi3-win32.whl", hash = "sha256:c752bbfd6f5e343e039dcedcdbc3832b4f75f0c4f7d1c084e446b911ad97f44a", size = 37231052, upload-time = "2026-11-17T14:37:09.52Z" },
+    { url = "https://files.pythonhosted.org/packages/b2/40/e8c3938d34f22e629a7c599482360b1cadebc22b3c5b25bbbdccded52624/opencv_python-5.1.0.95-cp37-abi3-win_amd64.whl", hash = "sha256:ab505983b1c1e21e89b5c43bf59cccc805b8aa7981f4385a17812efa63ceccb9", size = 47965460, upload-time = "2026-11-17T14:37:05.247Z" },
+    { url = "https://files.pythonhosted.org/packages/fc/a2/4f404c12cdd3d3486f65dd69572a5336bea8bab96d6e1e475b40d5374bef/opencv_python-5.1.0.95-cp37-abi3-win_arm64.whl", hash = "sha256:1c6714e81ddae43726cfd438eb8ae025585f35852e71e9e474620c2eafed71be", size = 15819422, upload-time = "2026-11-17T14:37:01.093Z" },
 ]
 
 [[package]]
@@ -1915,6 +2044,20 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/37/c3/48e2c03d2bd79bb45948841c592d24156312dd5f58cdf8f549febe652fb6/websockets-16.1.1-pp311-pypy311_pp73-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:b6b9dadbef0cccd9f4c4ee96b08898afa73e26803bbe0f6aeb5bb12b0074206d", size = 179190, upload-time = "2026-07-17T22:51:01.129Z" },
     { url = "https://files.pythonhosted.org/packages/2d/3f/73e511ecf2496ceac57dd4ed8388efe2bcf0769338a2dbf242c8366ae87e/websockets-16.1.1-pp311-pypy311_pp73-win_amd64.whl", hash = "sha256:56cd5fc4f10a9ea8aa0804bddb7b42506cf9e136046f3b4c27de8fec9e2ecba5", size = 180330, upload-time = "2026-07-17T22:51:02.603Z" },
     { url = "https://files.pythonhosted.org/packages/be/4d/2d0d67834092e354d2b0498f014a41249a89556bc406cf86f3e1557bb463/websockets-16.1.1-py3-none-any.whl", hash = "sha256:6abbd3e82c731c8e531714466acd5d87b5e88ac3243465337ba71d68e23ae7e3", size = 173814, upload-time = "2026-07-17T22:51:04.184Z" },
+]
+
+[[package]]
+name = "windows-capture"
+version = "2.0.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and sys_platform == 'win32'" },
+    { name = "opencv-python", marker = "python_full_version < '3.12' or sys_platform == 'win32'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/85/00/326a51bc2b27bc53e2a3e6d0c8f320af7e65f8315fb0d1d149699ca45995/windows_capture-2.0.1.tar.gz", hash = "sha256:2c2b394f4587b067cf520456f7f64c11b00380851b077a4d061fe5356a9a7645", size = 148413, upload-time = "2026-08-08T16:07:07.162Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/6c/02/cdb3c75e60863e94fbd53c2b3607e61af5d464a4f9301e45897fcb08dbfa/windows_capture-2.0.1-cp39-abi3-win_amd64.whl", hash = "sha256:209c2318e2168802b9afd1005e99499639e8835e71a1e188a3ddc77c7ccc3f04", size = 229121, upload-time = "2026-08-08T16:07:04.283Z" },
 ]
 
 [[package]]

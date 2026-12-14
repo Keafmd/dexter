@@ -16,9 +16,9 @@ from helpers import images_of, text_of, wait_until
 from mcp.client.stdio import stdio_client
 from PIL import Image
 
-from dexter_client.config import Settings
-from dexter_client.player import Report
-from dexter_client.session import KeyRefusedError
+from dexter_client.legacy.config import Settings
+from dexter_client.legacy.player import Report
+from dexter_client.legacy.session import KeyRefusedError
 from dexter_mcp.config import INSTRUCTIONS, NAMED_KEYS
 from dexter_mcp.tools import TOOL_DEFINITIONS, PointerSpec, SessionTools, build_content
 from mcp import ClientSession, StdioServerParameters

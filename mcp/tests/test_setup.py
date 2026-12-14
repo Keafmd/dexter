@@ -11,9 +11,16 @@ from helpers import text_of, wait_until
 from mcp.shared.memory import create_connected_server_and_client_session
 from memory_keyring import memory_keyring
 
-from dexter_client.config import DEFAULT_OWN_URL, HOSTED_URL, LOG_RETENTION_S, SETUP_FILE, USAGE_FILE, WAITLIST_URL
-from dexter_client.permissions import Permission
-from dexter_client.setup import SavedSetup, ServerAddress, Usage
+from dexter_client.legacy.config import (
+    DEFAULT_OWN_URL,
+    HOSTED_URL,
+    LOG_RETENTION_S,
+    SETUP_FILE,
+    USAGE_FILE,
+    WAITLIST_URL,
+)
+from dexter_client.legacy.permissions import Permission
+from dexter_client.legacy.setup import SavedSetup, ServerAddress, Usage
 from dexter_mcp.config import HAVE_KEY_CHOICE, NO_THANKS_CHOICE, OWN_CHOICE, WAITLIST_OFFER_AFTER_POINTERS
 from dexter_mcp.server import THIS_MAC_DONE, App, build_server, delete_old_files, delete_older_than
 from dexter_mcp.setup import CANCELLED, HOSTED_CHOICE, JOIN_CHOICE, THIS_MAC_CHOICE, WaitlistError, join_waitlist

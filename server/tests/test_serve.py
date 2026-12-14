@@ -470,10 +470,10 @@ class StillDesktop:
     def release_all(self) -> None:
         pass
 
-    def type_text(self, text: str) -> None:
+    def type_text(self, text: str, stopped) -> None:
         pass
 
-    def press_keys(self, keys: Sequence[str]) -> None:
+    def press_keys(self, keys: Sequence[str], stopped) -> None:
         pass
 
 

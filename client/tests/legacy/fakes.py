@@ -75,13 +75,13 @@ class FakeSession:
             return PointerEnd(PointerHow.STOPPED, 0.1)
         return PointerEnd(self.ends_with, 0.5)
 
-    def send_keys(self, keys) -> None:
+    def send_keys(self, keys, stopped) -> None:
         self.calls.append(f"keys:{'+'.join(keys)}")
 
-    def type_text(self, text) -> None:
+    def type_text(self, text, stopped) -> None:
         self.calls.append(f"type:{text}")
 
-    def scroll(self, x, y, notches) -> None:
+    def scroll(self, x, y, notches, stopped) -> None:
         self.calls.append(f"scroll:{notches} at ({x}, {y})")
 
     def frame(self, view: Rect) -> bytes:

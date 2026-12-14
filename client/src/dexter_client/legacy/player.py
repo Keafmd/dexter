@@ -10,7 +10,7 @@ from typing import ClassVar, Protocol
 
 from PIL import Image
 
-from dexter_client.config import (
+from dexter_client.legacy.config import (
     HAND_STOPPED_GAP_S,
     IMAGE_MAX_SIDE,
     IMAGE_MAX_TOKENS,
@@ -23,7 +23,7 @@ from dexter_client.config import (
     SHUTDOWN_JOIN_S,
     TOOK_CONTROL,
 )
-from dexter_client.mouse import ButtonName, RawMouse
+from dexter_client.legacy.mouse import ButtonName, RawMouse
 from vla_client.screen import JPEG_QUALITY, ScreenPoint, WindowInfo
 from vla_client.session import (
     ENDED_PHASES,
@@ -173,7 +173,7 @@ class Key(Action):
     tool: ClassVar[str] = "key"
 
     def run(self, session: Session, mouse: RawMouse, stopped: threading.Event) -> str:
-        session.send_keys(self.keys)
+        session.send_keys(self.keys, stopped)
         return f"pressed {'+'.join(self.keys)}"
 
 
@@ -183,7 +183,7 @@ class Type(Action):
     tool: ClassVar[str] = "type"
 
     def run(self, session: Session, mouse: RawMouse, stopped: threading.Event) -> str:
-        session.type_text(self.text)
+        session.type_text(self.text, stopped)
         return f"typed {self.text!r}"
 
 
@@ -197,7 +197,7 @@ class Scroll(Action):
         return f"scroll {self.notches} notches at screen point ({self.at.x}, {self.at.y})"
 
     def run(self, session: Session, mouse: RawMouse, stopped: threading.Event) -> str:
-        session.scroll(self.at.x, self.at.y, self.notches)
+        session.scroll(self.at.x, self.at.y, self.notches, stopped)
         return "scrolled"
 
 

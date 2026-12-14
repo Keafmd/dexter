@@ -1,5 +1,5 @@
-from dexter_client.config import RECONNECT_TEXT
-from dexter_client.permissions import Permission, PermissionMissing
+from dexter_client.legacy.config import RECONNECT_TEXT
+from dexter_client.legacy.permissions import Permission, PermissionMissing
 
 
 class FakeMacPermissions:

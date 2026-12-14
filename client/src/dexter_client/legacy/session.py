@@ -15,7 +15,7 @@ from typing import Protocol
 import httpx
 import Quartz
 
-from dexter_client.config import (
+from dexter_client.legacy.config import (
     DISTRIBUTION,
     HOLDER_SEPARATOR,
     KEY_REFUSED_TEXT,
@@ -25,9 +25,9 @@ from dexter_client.config import (
     TAP_DISABLED_EVENTS,
     WATCHED_EVENTS,
 )
-from dexter_client.mouse import MacMouse, RawMouse
-from dexter_client.player import Player
-from dexter_client.setup import ServerAddress
+from dexter_client.legacy.mouse import MacMouse, RawMouse
+from dexter_client.legacy.player import Player
+from dexter_client.legacy.setup import ServerAddress
 from vla_client.mac import MacDesktop, SckFrameSource
 from vla_client.screen import WindowInfo
 from vla_client.session import (

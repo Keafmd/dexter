@@ -7,9 +7,9 @@ from pathlib import Path
 
 import anyio
 
-from dexter_client.config import LOG_FORMAT, Settings, app_support_dir, logs_dir
-from dexter_client.session import KeyStatus, LiveBackend
-from dexter_client.setup import (
+from dexter_client.legacy.config import LOG_FORMAT, Settings, app_support_dir, logs_dir
+from dexter_client.legacy.session import KeyStatus, LiveBackend
+from dexter_client.legacy.setup import (
     LocalServer,
     SavedSetup,
     ServerAddress,

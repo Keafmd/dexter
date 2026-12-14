@@ -63,7 +63,7 @@ def test_iv1_every_module_imports_in_an_empty_environment_without_model_dependen
     )
     answer = json.loads(run([str(python), "-I", "-c", IMPORT_ALL], cwd=tmp_path).stdout)
     assert "dexter_mcp.server" in answer["modules"]
-    assert "dexter_client.session" in answer["modules"]
+    assert "dexter_client.legacy.session" in answer["modules"]
     assert {"vla_client", "vla_protocol"} <= set(answer["top_level"])
     forbidden_found = [
         name for name in FORBIDDEN if name in answer["top_level"] or name.lower() in answer["distributions"]

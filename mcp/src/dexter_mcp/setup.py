@@ -4,7 +4,7 @@ from typing import Protocol
 import anyio
 import httpx
 
-from dexter_client.config import (
+from dexter_client.legacy.config import (
     DEFAULT_OWN_URL,
     HOSTED_URL,
     NO_RESTART_TEXT,
@@ -12,13 +12,13 @@ from dexter_client.config import (
     WAITLIST_TIMEOUT_S,
     WAITLIST_URL,
 )
-from dexter_client.permissions import (
+from dexter_client.legacy.permissions import (
     Permission,
     PermissionMissing,
     app_target,
     refusal_text,
 )
-from dexter_client.setup import ServerAddress
+from dexter_client.legacy.setup import ServerAddress
 from dexter_mcp.config import (
     CANCELLED,
     CHOICE_TEXT,
