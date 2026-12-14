@@ -40,10 +40,10 @@ jobs:
           xdpyinfo >/dev/null
           openbox &
           for _ in $(seq 1 50); do
-            xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q window && break
+            xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q "window id #" && break
             sleep 0.2
           done
-          xprop -root _NET_SUPPORTING_WM_CHECK | grep -q window
+          xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id #"
       - name: Test capture, input, click, watch and permissions on X11
         shell: bash
         run: |

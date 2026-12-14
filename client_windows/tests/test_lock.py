@@ -2,6 +2,7 @@ import errno
 import os
 import subprocess
 import sys
+from dataclasses import dataclass
 
 import pytest
 
@@ -13,15 +14,22 @@ from dexter_windows import lock as lock_module
 from dexter_windows.lock import WindowsScreenLock
 
 HOLDER = (
+    "import os\n"
     "import sys\n"
     "from dexter_windows.lock import WindowsScreenLock\n"
     "lock = WindowsScreenLock(sys.argv[1])\n"
     "lock.acquire()\n"
-    "print('held', flush=True)\n"
+    "print('held', os.getpid(), flush=True)\n"
     "sys.stdin.readline()\n"
     "lock.release()\n"
 )
 HOLDER_WAIT_S = 30
+
+
+@dataclass(frozen=True)
+class HeldScreen:
+    process: subprocess.Popen
+    pid: int
 
 
 @pytest.fixture
@@ -30,8 +38,9 @@ def holder(tmp_path):
         [sys.executable, "-c", HOLDER, str(tmp_path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
     )
     try:
-        assert process.stdout.readline().strip() == "held"
-        yield process
+        word, pid = process.stdout.readline().split()
+        assert word == "held"
+        yield HeldScreen(process, int(pid))
     finally:
         process.kill()
         process.wait(HOLDER_WAIT_S)
@@ -81,8 +90,8 @@ def test_another_process_gets_screen_busy_and_can_read_who_holds_the_screen(tmp_
 
 
 def test_the_screen_is_free_again_after_the_holder_is_killed(tmp_path, holder):
-    holder.kill()
-    holder.wait(HOLDER_WAIT_S)
+    holder.process.kill()
+    holder.process.wait(HOLDER_WAIT_S)
     lock = WindowsScreenLock(tmp_path)
     lock.acquire()
     assert (tmp_path / "screen.lock").read_text().split(" ")[0] == str(os.getpid())
@@ -90,9 +99,9 @@ def test_the_screen_is_free_again_after_the_holder_is_killed(tmp_path, holder):
 
 
 def test_the_screen_is_free_again_after_a_normal_release_by_the_holder(tmp_path, holder):
-    holder.stdin.write("\n")
-    holder.stdin.flush()
-    assert holder.wait(HOLDER_WAIT_S) == 0
+    holder.process.stdin.write("\n")
+    holder.process.stdin.flush()
+    assert holder.process.wait(HOLDER_WAIT_S) == 0
     lock = WindowsScreenLock(tmp_path)
     lock.acquire()
     lock.release()

@@ -41,6 +41,7 @@ function Open-Playground {
         if (Test-Path -LiteralPath $marker) { return }
         throw
     }
+    Write-Log "opening the Dexter-1 playground page at $page"
     try {
         Start-Process -FilePath $page -ErrorAction Stop
     }

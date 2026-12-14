@@ -329,14 +329,13 @@ def test_an_empty_pin_refuses_before_any_download(setup):
 def test_the_playground_marker_opens_the_page_once(setup):
     launcher = setup.launcher()
     page = setup.plugin_dir / "playground.html"
-    first = setup.start(launcher)
-    marker = setup.data_dir / "playground-opened"
-    assert marker.exists()
-    assert str(page) in text_of(first.stderr)
-    assert sum(str(page) in line for line in log_lines(setup.data_dir)) == 1
+    opening = f"opening the Dexter-1 playground page at {page}"
+    setup.start(launcher)
+    assert (setup.data_dir / "playground-opened").exists()
+    assert sum(line.endswith(opening) for line in log_lines(setup.data_dir)) == 1
     second = setup.start(launcher)
     assert str(page) not in text_of(second.stderr)
-    assert sum(str(page) in line for line in log_lines(setup.data_dir)) == 1
+    assert sum(line.endswith(opening) for line in log_lines(setup.data_dir)) == 1
     assert started(setup.data_dir) == 2
 
 

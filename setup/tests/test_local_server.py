@@ -5,11 +5,16 @@ import time
 import pytest
 
 from dexter_setup.local_server import LocalServer, LocalServerError, LocalServerHooks, server_command, server_source
-from dexter_setup.mac import MacHooks
+from dexter_setup.mac import MLX_DEVICE, MacHooks
 from vla_client.session import ProbeOutcome, ProbeResult
 
 FOUND, NONE = ProbeOutcome.FOUND, ProbeOutcome.NONE
 COMMAND = ["server", "--flag"]
+
+
+class MacHooksOnAppleSilicon(MacHooks):
+    def device(self) -> str:
+        return MLX_DEVICE
 
 
 def make(hooks, probe, logs, **extra):
@@ -223,7 +228,7 @@ def test_a_real_server_process_starts_and_stops_through_local_server(tmp_path):
         return ProbeResult(FOUND if found else NONE, "x")
 
     script = f"import pathlib, time; pathlib.Path({str(ready)!r}).write_text('1'); time.sleep(60)"
-    server = LocalServer(MacHooks(), [sys.executable, "-c", script], tmp_path / "logs", probe, "ws://x/ws", poll_s=0.02)
+    server = LocalServer(MacHooksOnAppleSilicon(), [sys.executable, "-c", script], tmp_path / "logs", probe, "ws://x/ws", poll_s=0.02)
     server.ensure_running(10.0, lambda waited: None)
     process = server.process
     assert process.poll() is None
