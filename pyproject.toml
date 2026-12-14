@@ -43,7 +43,7 @@ testpaths = [
     "tests",
 ]
 addopts = "--import-mode=importlib -m 'not integration'"
-pythonpath = ["client/tests/legacy", "client/tests", "interfaces/tests"]
+pythonpath = ["client/tests", "client_linux/tests", "interfaces/tests"]
 markers = ["integration: installs the package into a fresh environment"]
 asyncio_default_fixture_loop_scope = "function"
 
@@ -140,8 +140,6 @@ type = "forbidden"
 source_modules = ["vla_client", "dexter_client"]
 forbidden_modules = ["dexter_mac", "dexter_windows", "dexter_linux", "dexter_setup", "dexter_mcp", "mcp"]
 allow_indirect_imports = true
-ignore_imports = ["dexter_client.legacy.** -> dexter_mac.**"]
-unmatched_ignore_imports_alerting = "none"
 
 [[tool.importlinter.contracts]]
 name = "A platform imports neither setup nor the plugin"
