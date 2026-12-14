@@ -682,6 +682,7 @@ Record the results of the clean installation and live gesture checks from phase 
 All live runs use the local MLX server on the Mac with the model dexter-1-0.8b. Scripts and logs are in the integration worktree's `tmp/`.
 
 - Mac, public API with `MacPlatform`, script `tmp/live_mac.py`: pass. A model pointer clicked "Beta" in an osascript dialog, and the dialog returned Beta. A pointer click, `type_text` and Enter filled a text field with "dexter live". A second process moving the mouse for 3 s during a pointer step ended the batch with `UserTookControl`, and the next gesture raised `UserTookControl`.
+- Mac clean install: the interfaces, client and Mac wheels installed with `uv pip` into a fresh venv outside the workspace. A session opened, returned a 1512x982 frame from dexter-1-0.8b and closed. Importing `dexter_client` alone leaves Quartz unloaded.
 - Mac, same process after takeover: a new `connect` and a model pointer clicked South in a fresh dialog.
 - Mac, script `tmp/live_mac_busy.py`: a second process got `ScreenBusy` with the holder's process id while the first session was open, and opened once the first closed.
 - Mac: osascript dialogs sit on window layer 8, and the window list keeps layer 0 only, so the check watches a screen area around the dialog.
