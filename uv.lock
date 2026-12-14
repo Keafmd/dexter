@@ -377,12 +377,20 @@ version = "0.1.0"
 source = { editable = "mcp" }
 dependencies = [
     { name = "dexter-client" },
+    { name = "dexter-linux", marker = "sys_platform == 'linux'" },
+    { name = "dexter-mac", marker = "sys_platform == 'darwin'" },
+    { name = "dexter-setup" },
+    { name = "dexter-windows", marker = "sys_platform == 'win32'" },
     { name = "mcp" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "dexter-client", editable = "client" },
+    { name = "dexter-linux", marker = "sys_platform == 'linux'", editable = "client_linux" },
+    { name = "dexter-mac", marker = "sys_platform == 'darwin'", editable = "client_mac" },
+    { name = "dexter-setup", editable = "setup" },
+    { name = "dexter-windows", marker = "sys_platform == 'win32'", editable = "client_windows" },
     { name = "mcp", specifier = ">=1.26,<2" },
 ]
 

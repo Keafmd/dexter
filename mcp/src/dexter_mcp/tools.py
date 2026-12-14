@@ -1,33 +1,42 @@
-import base64
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from typing import Annotated, Literal
 
 import anyio
 from pydantic import BaseModel, Field
 
-from dexter_client.legacy.config import MAX_CLICK_COUNT, MAX_WAIT_S
-from dexter_client.legacy.player import (
+from dexter_client import (
     Action,
+    BatchEnded,
+    BatchStatus,
     Change,
     Click,
+    CloseResult,
+    DexterSession,
     Drag,
-    FramePlace,
+    Frame,
     Key,
+    KeyRefused,
     Move,
-    Player,
     Pointer,
-    Report,
+    Refusal,
+    RefusalReason,
     Scroll,
+    SessionHolder,
     Step,
     Type,
     Wait,
-    require_wait,
 )
-from dexter_client.legacy.session import Backend, KeyStatus, SessionHost
+from dexter_client.actions import (
+    DEFAULT_POINTER_TIMEOUT_S,
+    MAX_CLICK_COUNT,
+    MAX_POINTER_TIMEOUT_S,
+    MAX_WAIT_S,
+)
 from dexter_mcp.config import (
     DEFAULT_WAIT_S,
     ID_PATTERN,
+    KEY_REFUSED_TEXT,
     KEYS_DESCRIPTION,
     NO_FRAME,
     OPENING_TAKES_NO_ACTIONS,
@@ -35,12 +44,25 @@ from dexter_mcp.config import (
     PIXEL_Y,
     WATCH_DESCRIPTION,
 )
+from dexter_mcp.render import (
+    IMAGE_LIMITS,
+    build_content,
+    describe_targets,
+    ended_shown,
+    event_lines,
+    refusal_line,
+    text_block,
+)
 from mcp import types
-from vla_client.screen import WindowInfo
 from vla_client.session import LIVE_PHASES, EndRule, Refused, View
 from vla_protocol import Rect
 
 log = logging.getLogger(__name__)
+
+
+class KeyRefusedError(Exception):
+    def __init__(self) -> None:
+        super().__init__(KEY_REFUSED_TEXT)
 
 
 class Area(BaseModel):
@@ -57,10 +79,14 @@ def as_view(view: int | Area | None) -> View | None:
     return view.rect() if isinstance(view, Area) else view
 
 
-def require_place(place: FramePlace | None) -> FramePlace:
-    if place is None:
-        raise Refused(NO_FRAME)
-    return place
+class Pixels:
+    def __init__(self, frame: Frame | None) -> None:
+        self.frame = frame
+
+    def point(self, x: int, y: int):
+        if self.frame is None:
+            raise Refused(NO_FRAME)
+        return self.frame.point(x, y)
 
 
 class StepSpec(BaseModel):
@@ -69,11 +95,8 @@ class StepSpec(BaseModel):
         description="Names the action for later steering. A queued id rewrites that action; a new id adds one.",
     )
 
-    def action(self, place: FramePlace | None) -> Action:
+    def action(self, pixels: Pixels, main_display: Rect) -> Action:
         raise NotImplementedError
-
-    def step(self, place: FramePlace | None) -> Step:
-        return Step(self.id, self.action(place))
 
 
 class PointerSpec(StepSpec):
@@ -84,11 +107,14 @@ class PointerSpec(StepSpec):
     view: int | Area | None = Field(
         default=None, description="What the model sees: a window number or a screen area. The main display when omitted."
     )
-    timeout_s: float = 15.0
+    timeout_s: float = Field(default=DEFAULT_POINTER_TIMEOUT_S, gt=0, le=MAX_POINTER_TIMEOUT_S)
     end: Literal["release", "status"] = "release"
 
-    def action(self, place: FramePlace | None) -> Action:
-        return Pointer(self.instruction, as_view(self.view), self.timeout_s, EndRule(self.end))
+    def action(self, pixels: Pixels, main_display: Rect) -> Action:
+        view = as_view(self.view)
+        return Pointer(
+            self.instruction, main_display if view is None else view, self.timeout_s, EndRule(self.end), id=self.id
+        )
 
 
 class ClickSpec(StepSpec):
@@ -98,8 +124,8 @@ class ClickSpec(StepSpec):
     button: Literal["left", "right"] = "left"
     count: int = Field(default=1, ge=1, le=MAX_CLICK_COUNT, description="2 for a double click, 3 for a triple click.")
 
-    def action(self, place: FramePlace | None) -> Action:
-        return Click(require_place(place).point(self.x, self.y), self.button, self.count)
+    def action(self, pixels: Pixels, main_display: Rect) -> Action:
+        return Click(pixels.point(self.x, self.y), self.button, self.count, id=self.id)
 
 
 class DragSpec(StepSpec):
@@ -109,9 +135,8 @@ class DragSpec(StepSpec):
     to_x: int = Field(description="End x in pixels of the last frame.")
     to_y: int = Field(description="End y in pixels of the last frame.")
 
-    def action(self, place: FramePlace | None) -> Action:
-        frame = require_place(place)
-        return Drag(frame.point(self.x, self.y), frame.point(self.to_x, self.to_y))
+    def action(self, pixels: Pixels, main_display: Rect) -> Action:
+        return Drag(pixels.point(self.x, self.y), pixels.point(self.to_x, self.to_y), id=self.id)
 
 
 class MoveSpec(StepSpec):
@@ -119,8 +144,8 @@ class MoveSpec(StepSpec):
     x: int = Field(description=PIXEL_X)
     y: int = Field(description=PIXEL_Y)
 
-    def action(self, place: FramePlace | None) -> Action:
-        return Move(require_place(place).point(self.x, self.y))
+    def action(self, pixels: Pixels, main_display: Rect) -> Action:
+        return Move(pixels.point(self.x, self.y), id=self.id)
 
 
 class ScrollSpec(StepSpec):
@@ -129,32 +154,32 @@ class ScrollSpec(StepSpec):
     y: int = Field(description=PIXEL_Y)
     notches: int = Field(description="Wheel notches. Negative scrolls down.")
 
-    def action(self, place: FramePlace | None) -> Action:
-        return Scroll(require_place(place).point(self.x, self.y), self.notches)
+    def action(self, pixels: Pixels, main_display: Rect) -> Action:
+        return Scroll(pixels.point(self.x, self.y), self.notches, id=self.id)
 
 
 class TypeSpec(StepSpec):
     tool: Literal["type"] = Field(description="Type text into the app in front.")
     text: str
 
-    def action(self, place: FramePlace | None) -> Action:
-        return Type(self.text)
+    def action(self, pixels: Pixels, main_display: Rect) -> Action:
+        return Type(self.text, id=self.id)
 
 
 class KeySpec(StepSpec):
     tool: Literal["key"] = Field(description="Press keys together into the app in front.")
     keys: list[str] = Field(description=KEYS_DESCRIPTION)
 
-    def action(self, place: FramePlace | None) -> Action:
-        return Key(self.keys)
+    def action(self, pixels: Pixels, main_display: Rect) -> Action:
+        return Key(self.keys, id=self.id)
 
 
 class WaitSpec(StepSpec):
     tool: Literal["wait"] = Field(description="Hold the batch for some seconds.")
-    seconds: float
+    seconds: float = Field(ge=0, le=MAX_WAIT_S)
 
-    def action(self, place: FramePlace | None) -> Action:
-        return Wait(self.seconds)
+    def action(self, pixels: Pixels, main_display: Rect) -> Action:
+        return Wait(self.seconds, id=self.id)
 
 
 ActionSpec = Annotated[
@@ -172,6 +197,8 @@ class ActArgs(BaseModel):
     stop: bool = Field(default=False, description="Empty the queue and stop the playing action, before the change.")
     wait_s: float = Field(
         default=DEFAULT_WAIT_S,
+        ge=0,
+        le=MAX_WAIT_S,
         description=f"Return after this many seconds, at most {MAX_WAIT_S:g}.",
     )
     watch: int | Area | None = Field(default=None, description=WATCH_DESCRIPTION)
@@ -179,63 +206,6 @@ class ActArgs(BaseModel):
 
 class NoArgs(BaseModel):
     pass
-
-
-Handler = Callable[[dict], Awaitable[list[types.ContentBlock]]]
-
-
-def text_block(text: str) -> types.TextContent:
-    return types.TextContent(type="text", text=text)
-
-
-def image_block(jpeg: bytes) -> types.ImageContent:
-    return types.ImageContent(type="image", data=base64.b64encode(jpeg).decode(), mimeType="image/jpeg")
-
-
-def describe_rect(rect: Rect) -> str:
-    return f"{rect.w}x{rect.h} at ({rect.x}, {rect.y})"
-
-
-def describe_targets(displays: tuple[Rect, ...], windows: tuple[WindowInfo, ...]) -> str:
-    lines = [f"display {i}: {describe_rect(rect)}" for i, rect in enumerate(displays)]
-    lines += [f"window {w.id}: {w.label} {describe_rect(w.rect)}" for w in windows]
-    return "\n".join(lines)
-
-
-def frame_lines(report: Report) -> list[str]:
-    lines = [] if report.frame_error is None else [f"no frame: {report.frame_error}"]
-    place = report.frame_place
-    if place is None:
-        return [*lines, "x and y of click, drag, move and scroll still refer to the last frame you got"]
-    return [
-        *lines,
-        f"frame: {place.width}x{place.height} pixels showing {describe_rect(place.rect)} in screen points. x and y of "
-        "click, drag, move and scroll are pixels of this frame",
-    ]
-
-
-def build_content(report: Report, extra: str | None = None) -> list[types.ContentBlock]:
-    lines = [report.state.shown()]
-    lines += [f"news: {item}" for item in report.news]
-    if report.playing is None:
-        lines.append("playing: nothing")
-    else:
-        lines.append(f"playing: {report.playing} for {report.playing_s:.1f} s")
-    lines += [f"queued: {item}" for item in report.queue]
-    if report.held is not None and report.state.phase in LIVE_PHASES:
-        lines.append(f"held: {report.held}. The next act with actions or remove plays on from the head of the queue.")
-    lines += frame_lines(report)
-    if extra is not None:
-        lines.append(extra)
-    blocks: list[types.ContentBlock] = [text_block("\n".join(lines))]
-    if report.frame is not None:
-        blocks.append(image_block(report.frame))
-    return blocks
-
-
-async def await_report(player: Player, wait_s: float, watch: View | None) -> Report:
-    await anyio.to_thread.run_sync(player.wait_news, wait_s, abandon_on_cancel=True)
-    return await anyio.to_thread.run_sync(player.take_report, watch)
 
 
 def tool_definition(name: str, description: str, args: type[BaseModel], *, read_only: bool) -> types.Tool:
@@ -269,46 +239,153 @@ SETUP_TOOL = tool_definition(
 )
 
 
+class Run:
+    def __init__(self, session: DexterSession) -> None:
+        self.session = session
+        self.display = session.displays()[0]
+        self.batch = None
+        self.steps: dict[str, Step] = {}
+        self.frame: Frame | None = None
+
+    def main_display(self) -> Rect:
+        return self.display
+
+    def live_batch(self) -> bool:
+        return self.batch is not None and self.batch.progress().status in (BatchStatus.RUNNING, BatchStatus.HELD)
+
+
+def finished_batch_change(run: Run, actions: list[Action], remove: list[str]) -> tuple[list[Action], list[Refusal]]:
+    refused: list[Refusal] = []
+    for step_id in remove:
+        if step_id not in run.steps:
+            raise ValueError(f"remove names {step_id!r}, which is not an action of this session")
+        refused.append(Refusal("remove", step_id, RefusalReason.ENDED))
+    fresh: list[Action] = []
+    for action in actions:
+        if action.id in run.steps:
+            refused.append(Refusal("set", action.id, RefusalReason.ENDED))
+        else:
+            fresh.append(action)
+    return fresh, refused
+
+
 class SessionTools:
-    def __init__(self, host: SessionHost, backend: Backend, key: KeyStatus, on_closed: Callable[[int], None]) -> None:
-        self.host = host
-        self.backend = backend
-        self.key = key
+    def __init__(self, holder: SessionHolder, on_closed: Callable[[CloseResult], None]) -> None:
+        self.holder = holder
         self.on_closed = on_closed
-        self.handlers: dict[str, Handler] = {"act": self.act, "close": self.close_session}
+        self.run: Run | None = None
+
+    def held(self) -> bool:
+        return self.holder.current() is not None
+
+    def ended_text(self) -> str | None:
+        session = self.holder.current()
+        error = None if session is None else session.ended_error()
+        return None if error is None else ended_shown(error, session.state())
 
     async def call(self, name: str, arguments: dict) -> list[types.ContentBlock]:
-        if name != "close":
-            self.key.require()
-            await anyio.to_thread.run_sync(self.host.keepalive)
-        return await self.handlers[name](arguments)
+        if name == "close":
+            return await self.close_session(arguments)
+        await self.refuse_ended()
+        await anyio.to_thread.run_sync(self.holder.touch)
+        return await self.act(arguments)
+
+    async def refuse_ended(self) -> None:
+        session = self.holder.current()
+        if session is None:
+            return
+        error = session.ended_error()
+        if error is None:
+            return
+        if isinstance(error, KeyRefused):
+            raise KeyRefusedError
+        report = await anyio.to_thread.run_sync(session.report, 0)
+        run = self.run
+        lines = [] if run is None else event_lines(report, run.main_display())
+        news = "".join(f"\nnews: {line}" for line in lines)
+        raise Refused(
+            f"the session ended ({ended_shown(error, session.state())}). Call close, then act to start a new session{news}"
+        )
 
     async def act(self, arguments: dict) -> list[types.ContentBlock]:
         args = ActArgs.model_validate(arguments)
         log.info(
             "act received: actions %s, remove %s, stop %s", [spec.id for spec in args.actions], args.remove, args.stop
         )
-        require_wait(args.wait_s)
-        if not self.host.held() and args.actions:
+        if not self.held() and args.actions:
             raise Refused(OPENING_TAKES_NO_ACTIONS)
-        player, opened = await anyio.to_thread.run_sync(self.host.player_for_act)
-        place = player.last_place()
-        change = Change(tuple(spec.step(place) for spec in args.actions), tuple(args.remove))
-        if change or args.stop:
-            player.steer(change, stop=args.stop)
-        report = await await_report(player, args.wait_s, as_view(args.watch))
-        if not opened:
-            return build_content(report)
-        displays = await anyio.to_thread.run_sync(self.backend.displays)
-        windows = await anyio.to_thread.run_sync(self.backend.windows)
-        return build_content(report, describe_targets(displays, windows))
+        session, opened = await anyio.to_thread.run_sync(self.holder.ensure)
+        if opened or self.run is None or self.run.session is not session:
+            self.run = await anyio.to_thread.run_sync(Run, session)
+        run = self.run
+        main_display = run.main_display()
+        pixels = Pixels(run.frame)
+        actions = [spec.action(pixels, main_display) for spec in args.actions]
+        news = await anyio.to_thread.run_sync(lambda: self.apply(run, actions, args.remove, stop=args.stop))
+        report = await anyio.to_thread.run_sync(session.report, args.wait_s)
+        frame, frame_error = await anyio.to_thread.run_sync(self.frame_for, run, report.state, as_view(args.watch))
+        extra = None
+        if opened:
+            displays = await anyio.to_thread.run_sync(session.displays)
+            windows = await anyio.to_thread.run_sync(session.windows)
+            extra = describe_targets(displays, windows)
+        return build_content(report, run.steps, main_display, frame, frame_error, news=tuple(news), extra=extra)
+
+    def apply(self, run: Run, actions: list[Action], remove: list[str], *, stop: bool) -> list[str]:
+        change = Change(tuple(actions), tuple(remove))
+        news: list[str] = []
+        if run.live_batch():
+            if change or stop:
+                try:
+                    result = run.batch.edit(change, stop=stop)
+                except BatchEnded:
+                    return self.apply_finished(run, actions, remove, news)
+                self.remember(run, actions, {(r.kind, r.id) for r in result.refused})
+            return news
+        return self.apply_finished(run, actions, remove, news)
+
+    def apply_finished(self, run: Run, actions: list[Action], remove: list[str], news: list[str]) -> list[str]:
+        fresh, refused = finished_batch_change(run, actions, remove)
+        news += [refusal_line(item) for item in refused]
+        if fresh:
+            run.batch = run.session.submit(fresh)
+            self.remember(run, fresh, set())
+        return news
+
+    def remember(self, run: Run, actions: list[Action], refused: set[tuple[str, str]]) -> None:
+        for action in actions:
+            if ("set", action.id) in refused:
+                continue
+            run.steps[action.id] = Step(action.id, action)
+
+    def frame_for(self, run: Run, state, watch: View | None) -> tuple[Frame | None, str | None]:
+        if state.phase not in LIVE_PHASES:
+            return None, None
+        frame, error = self.fetch_frame(run, watch)
+        if frame is not None:
+            run.frame = frame
+        return frame, error
+
+    def fetch_frame(self, run: Run, view: View | None) -> tuple[Frame | None, str | None]:
+        try:
+            target = run.main_display() if view is None else view
+            return run.session.frame(target, limits=IMAGE_LIMITS), None
+        except Refused as error:
+            if view is None:
+                return None, f"Refused: {error}"
+            frame, failure = self.fetch_frame(run, None)
+            note = f"no frame of {view}, so this is the main display: {error}"
+            return frame, note if failure is None else f"{note}; {failure}"
+        except Exception as error:
+            log.exception("the frame failed")
+            return None, f"{type(error).__name__}: {error}"
 
     async def close_session(self, arguments: dict) -> list[types.ContentBlock]:
         NoArgs.model_validate(arguments)
-        ended = self.host.ended_state()
-        played = await anyio.to_thread.run_sync(self.host.close)
-        if played is None:
+        ended = self.ended_text()
+        result = await anyio.to_thread.run_sync(self.holder.close)
+        if result is None:
             return [text_block("no session was open")]
-        await anyio.to_thread.run_sync(self.on_closed, played)
-        suffix = "" if ended is None else f" ({ended.shown()})"
+        await anyio.to_thread.run_sync(self.on_closed, result)
+        suffix = "" if ended is None else f" ({ended})"
         return [text_block(f"session closed{suffix}")]

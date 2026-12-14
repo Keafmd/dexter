@@ -1,33 +1,36 @@
 import json
 import os
 import time
+from types import SimpleNamespace
 
 import anyio
 import httpx
 import pytest
-from fake_permissions import FakeMacPermissions
-from fakes import FakeBackend
-from helpers import text_of, wait_until
+from fake_helpers import wait_until
+from fake_permissions_flow import FakePermissions
 from mcp.shared.memory import create_connected_server_and_client_session
-from memory_keyring import memory_keyring
 
-from dexter_client.legacy.config import (
-    DEFAULT_OWN_URL,
-    HOSTED_URL,
+from dexter_client import CloseResult, KeyRefused, Permission, PermissionMissing, ServerAddress
+from dexter_mcp.config import (
+    HAVE_KEY_CHOICE,
     LOG_RETENTION_S,
-    SETUP_FILE,
-    USAGE_FILE,
+    NO_THANKS_CHOICE,
+    OWN_CHOICE,
+    WAITLIST_OFFER_AFTER_POINTERS,
     WAITLIST_URL,
 )
-from dexter_client.legacy.permissions import Permission
-from dexter_client.legacy.setup import SavedSetup, ServerAddress, Usage
-from dexter_mcp.config import HAVE_KEY_CHOICE, NO_THANKS_CHOICE, OWN_CHOICE, WAITLIST_OFFER_AFTER_POINTERS
+from dexter_mcp.local import InstalledRuntime
+from dexter_mcp.platforms import System, mac_prompt, mac_refusal
 from dexter_mcp.server import THIS_MAC_DONE, App, build_server, delete_old_files, delete_older_than
-from dexter_mcp.setup import CANCELLED, HOSTED_CHOICE, JOIN_CHOICE, THIS_MAC_CHOICE, WaitlistError, join_waitlist
+from dexter_mcp.setup import CANCELLED, HOSTED_CHOICE, JOIN_CHOICE, THIS_MAC_CHOICE
+from dexter_mcp.waitlist import USAGE_FILE, Usage, WaitlistError, join_waitlist
+from dexter_setup.flow import load_configuration
+from dexter_setup.settings import DEFAULT_OWN_URL, HOSTED_URL, SETUP_FILE, SavedSetup, Settings
 from mcp import types
-from vla_client.session import KeyRefused, Phase, ProbeOutcome, ProbeResult, SessionState
+from vla_client.session import Phase, ProbeOutcome, ProbeResult, SessionState
 
-__all__ = ["memory_keyring"]
+from .support import text_of
+
 OTHER_URL = "ws://gpu.example.org:8765/ws"
 CANCEL = "cancel"
 FOUND = ProbeResult(ProbeOutcome.FOUND, "a Dexter-1 server answers")
@@ -50,7 +53,7 @@ class HostedApi:
         self.good_key = good_key
         self.checked: list[str] = []
 
-    def check(self, key: str) -> None:
+    def check(self, url: str, key: str) -> None:
         self.checked.append(key)
         if key != self.good_key:
             raise KeyRefused("wrong key", 401)
@@ -87,6 +90,9 @@ class FakeLocalServer:
         self.made_count += 1
         return self
 
+    def describe(self) -> str | None:
+        return "Install the server on this computer: download 6.0 GB"
+
     def ensure_running(self, within_s: float, on_wait) -> None:
         self.ensured.append(within_s)
 
@@ -109,9 +115,35 @@ class User:
         return types.ElicitResult(action="accept", content=answer)
 
 
+class Rig:
+    def __init__(self, platform, thin_factory) -> None:
+        self.platform = platform
+        self.thin_factory = thin_factory
+
+
+@pytest.fixture
+def rig(platform, thin_factory) -> Rig:
+    return Rig(platform, thin_factory)
+
+
+def make_system(rig: Rig, local: "FakeLocalServer | None" = None, permissions: FakePermissions | None = None) -> System:
+    if permissions is not None:
+        rig.platform.fake_permissions = permissions
+        permissions.order = rig.platform.order
+    return System(
+        platform=lambda: rig.platform,
+        launcher_app=lambda: "Terminal",
+        prompt_text=mac_prompt,
+        refusal_text=lambda error, app: mac_refusal(error, "stale", app),
+        local=None if local is None else local.made,
+        change_display=None,
+    )
+
+
 class Built:
     def __init__(
         self,
+        rig: Rig,
         tmp_path,
         servers: Servers,
         hosted: HostedApi,
@@ -121,34 +153,37 @@ class Built:
         local: "FakeLocalServer | None" = None,
         runs_here=False,
     ):
+        self.rig = rig
         self.waitlist = waitlist or Waitlist()
-        self.addresses: list[ServerAddress] = []
-        self.backends: list[FakeBackend] = []
         self.saved = SavedSetup(tmp_path / "support")
+        self.reconfigured: list[ServerAddress] = []
+        if env_fixed:
+            configuration = load_configuration(Settings(_env_file=None, server_url=address.url), self.saved)
+        elif address is None:
+            configuration = load_configuration(Settings(_env_file=None), self.saved)
+        else:
+            self.saved.save(address, runs_here=runs_here)
+            configuration = load_configuration(Settings(_env_file=None), self.saved)
         self.app = App(
-            self.make_backend,
+            make_system(rig, local),
             tmp_path / "support",
             tmp_path / "logs",
-            address,
-            saved=None if env_fixed else self.saved,
-            permissions=FakeMacPermissions(),
+            configuration,
+            None if env_fixed else self.saved,
             probe=servers.probe,
             check_key=hosted.check,
             join=self.waitlist.join,
-            make_local=None if local is None else local.made,
             local_start_s=LOCAL_START_S,
-            runs_here=runs_here,
         )
 
-    def make_backend(self, address: ServerAddress, key) -> FakeBackend:
-        self.addresses.append(address)
-        self.backends.append(FakeBackend())
-        return self.backends[-1]
+    @property
+    def addresses(self) -> list[ServerAddress]:
+        return [call[1] for call in self.rig.thin_factory.calls]
 
     def ready(self) -> None:
-        self.backends[-1].sessions[-1].ready()
+        self.rig.thin_factory.made[-1].ready()
 
-    def call(self, user: User | None, *calls) -> list[types.CallToolResult]:
+    def call(self, user: "User | None", *calls) -> list[types.CallToolResult]:
         async def run():
             callback = None if user is None else user.answer
             async with create_connected_server_and_client_session(
@@ -169,9 +204,9 @@ def server_file(tmp_path) -> dict:
     return json.loads((tmp_path / "support" / SETUP_FILE).read_text())
 
 
-def test_hosted_asks_only_for_the_key_and_uses_the_hosted_url(tmp_path, memory_keyring):
+def test_hosted_asks_only_for_the_key_and_uses_the_hosted_url(rig, tmp_path, memory_keyring):
     hosted = HostedApi()
-    built = Built(tmp_path, Servers({}), hosted)
+    built = Built(rig, tmp_path, Servers({}), hosted)
     user = User([{"server": HOSTED_CHOICE}, HAVE_KEY, {"key": " good "}])
     (result,) = built.call(user, ("act", {"wait_s": 0}))
     assert not result.isError, text_of(result.content)
@@ -183,9 +218,9 @@ def test_hosted_asks_only_for_the_key_and_uses_the_hosted_url(tmp_path, memory_k
     assert built.addresses == [ServerAddress(HOSTED_URL, "good")]
 
 
-def test_a_refused_hosted_key_is_asked_again_with_the_reason(tmp_path, memory_keyring):
+def test_a_refused_hosted_key_is_asked_again_with_the_reason(rig, tmp_path, memory_keyring):
     hosted = HostedApi()
-    built = Built(tmp_path, Servers({}), hosted)
+    built = Built(rig, tmp_path, Servers({}), hosted)
     user = User([{"server": HOSTED_CHOICE}, HAVE_KEY, {"key": "bad"}, {"key": ""}, {"key": "good"}])
     (result,) = built.call(user, ("setup", {}))
     assert text_of(result.content) == "Dexter-1 is set up with the Steelman hosted API."
@@ -194,9 +229,9 @@ def test_a_refused_hosted_key_is_asked_again_with_the_reason(tmp_path, memory_ke
     assert user.messages[4].startswith("The key is empty.")
 
 
-def test_a_server_found_at_the_default_url_is_offered_and_taken(tmp_path, memory_keyring):
+def test_a_server_found_at_the_default_url_is_offered_and_taken(rig, tmp_path, memory_keyring):
     servers = Servers({(DEFAULT_OWN_URL, None): FOUND})
-    built = Built(tmp_path, servers, HostedApi())
+    built = Built(rig, tmp_path, servers, HostedApi())
     user = User([{"server": OWN_CHOICE}, {"connect": True}])
     (result,) = built.call(user, ("setup", {}))
     assert text_of(result.content) == f"Dexter-1 is set up with your own server at {DEFAULT_OWN_URL}."
@@ -207,9 +242,9 @@ def test_a_server_found_at_the_default_url_is_offered_and_taken(tmp_path, memory
 
 
 
-def test_nothing_at_the_default_url_goes_to_the_url_form_with_the_reason(tmp_path, memory_keyring):
+def test_nothing_at_the_default_url_goes_to_the_url_form_with_the_reason(rig, tmp_path, memory_keyring):
     servers = Servers({(OTHER_URL, None): FOUND})
-    built = Built(tmp_path, servers, HostedApi())
+    built = Built(rig, tmp_path, servers, HostedApi())
     user = User(
         [
             {"server": OWN_CHOICE},
@@ -232,16 +267,17 @@ def test_nothing_at_the_default_url_goes_to_the_url_form_with_the_reason(tmp_pat
 
 
 
-def test_a_cancel_saves_nothing_and_keeps_the_old_setup(tmp_path, memory_keyring):
+def test_a_cancel_saves_nothing_and_keeps_the_old_setup(rig, tmp_path, memory_keyring):
     old = ServerAddress(OTHER_URL, None)
-    built = Built(tmp_path, Servers({}), HostedApi(), address=old)
+    built = Built(rig, tmp_path, Servers({}), HostedApi(), address=old)
     user = User([{"server": HOSTED_CHOICE}, HAVE_KEY, CANCEL])
     (result,) = built.call(user, ("setup", {}))
     assert result.isError
     assert text_of(result.content) == CANCELLED
-    assert not (tmp_path / "support" / SETUP_FILE).exists()
+    assert server_file(tmp_path) == {"url": OTHER_URL}
     assert memory_keyring.items == {}
-    assert built.addresses == [old]
+    assert built.addresses == []
+    assert built.app.configuration.address == old
 
 
 
@@ -250,8 +286,8 @@ def test_a_cancel_saves_nothing_and_keeps_the_old_setup(tmp_path, memory_keyring
 
 
 
-def test_a_client_without_forms_is_told_to_set_the_environment(tmp_path, memory_keyring):
-    built = Built(tmp_path, Servers({}), HostedApi())
+def test_a_client_without_forms_is_told_to_set_the_environment(rig, tmp_path, memory_keyring):
+    built = Built(rig, tmp_path, Servers({}), HostedApi())
     (result,) = built.call(None, ("act", {"wait_s": 0}))
     assert result.isError
     assert "DEXTER_SERVER_URL" in text_of(result.content)
@@ -261,8 +297,8 @@ def test_a_client_without_forms_is_told_to_set_the_environment(tmp_path, memory_
 
 
 
-def test_two_first_calls_at_once_run_one_setup(tmp_path, memory_keyring):
-    built = Built(tmp_path, Servers({(DEFAULT_OWN_URL, None): FOUND}), HostedApi())
+def test_two_first_calls_at_once_run_one_setup(rig, tmp_path, memory_keyring):
+    built = Built(rig, tmp_path, Servers({(DEFAULT_OWN_URL, None): FOUND}), HostedApi())
     user = User([{"server": OWN_CHOICE}, {"connect": True}])
     results: dict[str, types.CallToolResult] = {}
 
@@ -287,9 +323,9 @@ def test_two_first_calls_at_once_run_one_setup(tmp_path, memory_keyring):
     assert len(setup_texts) == 1
 
 
-def test_setup_asks_where_the_model_runs_first_and_sends_nothing_to_the_waitlist(tmp_path, memory_keyring):
+def test_setup_asks_where_the_model_runs_first_and_sends_nothing_to_the_waitlist(rig, tmp_path, memory_keyring):
     waitlist = Waitlist()
-    built = Built(tmp_path, Servers({(DEFAULT_OWN_URL, None): FOUND}), HostedApi(), waitlist=waitlist)
+    built = Built(rig, tmp_path, Servers({(DEFAULT_OWN_URL, None): FOUND}), HostedApi(), waitlist=waitlist)
     user = User([{"server": OWN_CHOICE}, {"connect": True}])
     (result,) = built.call(user, ("setup", {}))
     assert user.messages[0] == (
@@ -301,9 +337,9 @@ def test_setup_asks_where_the_model_runs_first_and_sends_nothing_to_the_waitlist
     assert not (tmp_path / "support" / USAGE_FILE).exists()
 
 
-def test_hosted_with_no_key_joins_the_waitlist_and_asks_where_the_model_runs_again(tmp_path, memory_keyring):
+def test_hosted_with_no_key_joins_the_waitlist_and_asks_where_the_model_runs_again(rig, tmp_path, memory_keyring):
     waitlist = Waitlist(errors=["Try later."])
-    built = Built(tmp_path, Servers({(DEFAULT_OWN_URL, None): FOUND}), HostedApi(), waitlist=waitlist)
+    built = Built(rig, tmp_path, Servers({(DEFAULT_OWN_URL, None): FOUND}), HostedApi(), waitlist=waitlist)
     user = User([{"server": HOSTED_CHOICE}, NO_KEY, PERSON, PERSON, {"server": OWN_CHOICE}, {"connect": True}])
     (result,) = built.call(user, ("setup", {}))
     assert waitlist.sent == [("Ada", "ada@example.com", "Test it")]
@@ -318,8 +354,8 @@ def test_hosted_with_no_key_joins_the_waitlist_and_asks_where_the_model_runs_aga
     assert Usage(tmp_path / "support").waitlist_settled()
 
 
-def test_a_cancel_after_joining_in_setup_still_settles_the_waitlist(tmp_path, memory_keyring):
-    built = Built(tmp_path, Servers({}), HostedApi())
+def test_a_cancel_after_joining_in_setup_still_settles_the_waitlist(rig, tmp_path, memory_keyring):
+    built = Built(rig, tmp_path, Servers({}), HostedApi())
     user = User([{"server": HOSTED_CHOICE}, NO_KEY, PERSON, CANCEL])
     (result,) = built.call(user, ("setup", {}))
     assert text_of(result.content) == CANCELLED
@@ -334,22 +370,22 @@ def played_session(built: "Built", *step_ids: str) -> list:
     return [("act", {"wait_s": 0}), built.ready, *(pointer(step_id) for step_id in step_ids), ("close", {})]
 
 
-def own_server(tmp_path, waitlist: Waitlist | None = None) -> "Built":
-    return Built(tmp_path, Servers({}), HostedApi(), address=ServerAddress(OTHER_URL, None), waitlist=waitlist)
+def own_server(rig, tmp_path, waitlist: Waitlist | None = None) -> "Built":
+    return Built(rig, tmp_path, Servers({}), HostedApi(), address=ServerAddress(OTHER_URL, None), waitlist=waitlist)
 
 
-def test_closes_add_up_the_pointer_actions_and_ask_nothing_below_the_threshold(tmp_path):
-    built = own_server(tmp_path)
+def test_closes_add_up_the_pointer_actions_and_ask_nothing_below_the_threshold(rig, tmp_path):
+    built = own_server(rig, tmp_path)
     user = User([])
     built.call(user, *played_session(built, "a1", "a2"), *played_session(built, "b1"))
     assert Usage(tmp_path / "support").pointers_played() == 3
     assert user.messages == []
 
 
-def test_the_first_close_at_the_threshold_offers_the_waitlist_and_joining_sends_it(tmp_path):
+def test_the_first_close_at_the_threshold_offers_the_waitlist_and_joining_sends_it(rig, tmp_path):
     Usage(tmp_path / "support").add_pointers(WAITLIST_OFFER_AFTER_POINTERS - 1)
     waitlist = Waitlist()
-    built = own_server(tmp_path, waitlist)
+    built = own_server(rig, tmp_path, waitlist)
     user = User([JOIN, PERSON])
     *_, closed = built.call(user, *played_session(built, "a1"))
     assert user.messages[0] == (
@@ -364,10 +400,10 @@ def test_the_first_close_at_the_threshold_offers_the_waitlist_and_joining_sends_
     assert Usage(tmp_path / "support").waitlist_settled()
 
 
-def test_no_thanks_settles_the_offer_and_later_closes_ask_nothing(tmp_path):
+def test_no_thanks_settles_the_offer_and_later_closes_ask_nothing(rig, tmp_path):
     Usage(tmp_path / "support").add_pointers(WAITLIST_OFFER_AFTER_POINTERS)
     waitlist = Waitlist()
-    built = own_server(tmp_path, waitlist)
+    built = own_server(rig, tmp_path, waitlist)
     user = User([NO_THANKS])
     first, second = built.call(user, ("act", {"wait_s": 0}), ("close", {}), ("act", {"wait_s": 0}), ("close", {}))[1::2]
     assert text_of(first.content) == "session closed"
@@ -376,9 +412,9 @@ def test_no_thanks_settles_the_offer_and_later_closes_ask_nothing(tmp_path):
     assert waitlist.sent == []
 
 
-def test_a_closed_offer_form_still_closes_and_asks_at_the_next_close(tmp_path):
+def test_a_closed_offer_form_still_closes_and_asks_at_the_next_close(rig, tmp_path):
     Usage(tmp_path / "support").add_pointers(WAITLIST_OFFER_AFTER_POINTERS)
-    built = own_server(tmp_path)
+    built = own_server(rig, tmp_path)
     user = User([CANCEL, NO_THANKS])
     first, second = built.call(user, ("act", {"wait_s": 0}), ("close", {}), ("act", {"wait_s": 0}), ("close", {}))[1::2]
     assert not first.isError
@@ -387,26 +423,26 @@ def test_a_closed_offer_form_still_closes_and_asks_at_the_next_close(tmp_path):
     assert Usage(tmp_path / "support").waitlist_settled()
 
 
-def test_a_hosted_setup_or_a_client_without_forms_never_gets_the_offer(tmp_path):
+def test_a_hosted_setup_or_a_client_without_forms_never_gets_the_offer(rig, tmp_path):
     Usage(tmp_path / "support").add_pointers(WAITLIST_OFFER_AFTER_POINTERS)
-    hosted = Built(tmp_path, Servers({}), HostedApi(), address=ServerAddress(HOSTED_URL, "good"))
+    hosted = Built(rig, tmp_path, Servers({}), HostedApi(), address=ServerAddress(HOSTED_URL, "good"))
     user = User([])
     _, closed = hosted.call(user, ("act", {"wait_s": 0}), ("close", {}))
     assert text_of(closed.content) == "session closed"
-    _, closed = own_server(tmp_path).call(None, ("act", {"wait_s": 0}), ("close", {}))
+    _, closed = own_server(rig, tmp_path).call(None, ("act", {"wait_s": 0}), ("close", {}))
     assert text_of(closed.content) == "session closed"
     assert user.messages == []
     assert not Usage(tmp_path / "support").waitlist_settled()
 
 
-def test_a_close_with_no_session_or_after_the_session_ended_asks_nothing(tmp_path):
+def test_a_close_with_no_session_or_after_the_session_ended_asks_nothing(rig, tmp_path):
     Usage(tmp_path / "support").add_pointers(WAITLIST_OFFER_AFTER_POINTERS)
-    built = own_server(tmp_path)
+    built = own_server(rig, tmp_path)
     user = User([])
 
     def end_session() -> None:
-        built.backends[-1].sessions[-1].set_state(SessionState(Phase.FAILED, "idle time passed"))
-        assert wait_until(lambda: built.app.host.ended_state() is not None)
+        built.rig.thin_factory.made[-1].set_state(SessionState(Phase.FAILED, "idle time passed"))
+        assert wait_until(lambda: built.app.tools.ended_text() is not None)
 
     nothing, _, _, ended = built.call(
         user, ("close", {}), ("act", {"wait_s": 0}), built.ready, pointer("a1"), end_session, ("close", {})
@@ -417,8 +453,8 @@ def test_a_close_with_no_session_or_after_the_session_ended_asks_nothing(tmp_pat
     assert Usage(tmp_path / "support").pointers_played() == WAITLIST_OFFER_AFTER_POINTERS + 1
 
 
-def test_a_session_still_held_at_a_new_setup_keeps_its_pointer_count(tmp_path, memory_keyring):
-    built = own_server(tmp_path)
+def test_a_session_still_held_at_a_new_setup_keeps_its_pointer_count(rig, tmp_path, memory_keyring):
+    built = own_server(rig, tmp_path)
     user = User([{"server": OWN_CHOICE}, {"url": OTHER_URL}])
     built.call(user, ("act", {"wait_s": 0}), built.ready, pointer("a1"), ("setup", {}))
     assert Usage(tmp_path / "support").pointers_played() == 1
@@ -430,9 +466,9 @@ def test_a_broken_usage_file_fails_loud(tmp_path):
         Usage(tmp_path).pointers_played()
 
 
-def test_this_mac_is_saved_and_the_first_act_starts_the_local_server(tmp_path, memory_keyring):
+def test_this_mac_is_saved_and_the_first_act_starts_the_local_server(rig, tmp_path, memory_keyring):
     local = FakeLocalServer()
-    built = Built(tmp_path, Servers({}), HostedApi(), local=local)
+    built = Built(rig, tmp_path, Servers({}), HostedApi(), local=local)
     user = User([{"server": THIS_MAC_CHOICE}])
     setup, opened = built.call(user, ("setup", {}), ("act", {"wait_s": 0}))
     assert text_of(setup.content) == THIS_MAC_DONE
@@ -442,15 +478,53 @@ def test_this_mac_is_saved_and_the_first_act_starts_the_local_server(tmp_path, m
     assert server_file(tmp_path) == {"url": DEFAULT_OWN_URL, "runs_here": True}
     assert built.addresses == [ServerAddress(DEFAULT_OWN_URL, None)]
     assert local.ensured == [LOCAL_START_S]
+    assert "Install the server on this computer: download 6.0 GB" in user.messages[0]
+
+
+def test_a_remote_setup_never_builds_a_local_server(rig, tmp_path, memory_keyring):
+    local = FakeLocalServer()
+    built = Built(rig, tmp_path, Servers({(OTHER_URL, None): FOUND}), HostedApi(), local=local)
+    user = User([{"server": OWN_CHOICE}, {"url": OTHER_URL}])
+    built.call(user, ("setup", {}), ("act", {"wait_s": 0}))
+    assert built.app.local is None
+    assert local.ensured == []
+
+
+def test_a_saved_this_computer_on_a_system_that_cannot_run_it_fails_loud(rig, tmp_path):
+    with pytest.raises(ValueError, match="cannot run it"):
+        Built(rig, tmp_path, Servers({}), HostedApi(), address=ServerAddress(DEFAULT_OWN_URL, None), runs_here=True)
+
+
+def test_the_display_choice_is_offered_only_when_the_system_can_change_it(rig, tmp_path):
+    cleared = []
+    built = Built(rig, tmp_path, Servers({}), HostedApi())
+    system = make_system(rig)
+    built.app.system = System(**{**system.__dict__, "change_display": lambda: cleared.append(True)})
+    user = User([{"server": "Change the shared display"}])
+    (result,) = built.call(user, ("setup", {}))
+    assert user.schemas[0]["properties"]["server"]["enum"] == [OWN_CHOICE, HOSTED_CHOICE, "Change the shared display"]
+    assert "The saved display choice is cleared" in text_of(result.content)
+    assert cleared == [True]
+    assert not (tmp_path / "support" / SETUP_FILE).exists()
+
+
+def test_a_server_that_needs_a_key_asks_for_it_without_a_refusal_note_first(rig, tmp_path, memory_keyring):
+    servers = Servers({(OTHER_URL, None): KEY_NEEDED, (OTHER_URL, "k"): FOUND})
+    built = Built(rig, tmp_path, servers, HostedApi())
+    user = User([{"server": OWN_CHOICE}, {"url": OTHER_URL}, {"key": "k"}])
+    (result,) = built.call(user, ("setup", {}))
+    assert user.messages[2].startswith(f"The Dexter-1 server at {OTHER_URL} needs a key.")
+    assert "refused" not in user.messages[2]
+    assert text_of(result.content) == f"Dexter-1 is set up with your own server at {OTHER_URL}."
+    assert list(memory_keyring.items.values()) == ["k"]
 
 SCREEN = Permission.SCREEN_RECORDING
 ACCESS = Permission.ACCESSIBILITY
 ADDRESS = ServerAddress("ws://127.0.0.1:8765/ws", None)
-CANCEL = "cancel"
 
 
 class PermissionUser:
-    def __init__(self, permissions: FakeMacPermissions, answers: list) -> None:
+    def __init__(self, permissions: FakePermissions, answers: list) -> None:
         self.permissions = permissions
         self.answers = list(answers)
         self.messages: list[str] = []
@@ -466,15 +540,15 @@ class PermissionUser:
         return types.ElicitResult(action="accept", content={"switched_on": switched})
 
 
-def open_with(tmp_path, permissions: FakeMacPermissions, user: PermissionUser | None) -> types.CallToolResult:
+def open_with(rig: Rig, tmp_path, permissions: FakePermissions, user: PermissionUser | None) -> types.CallToolResult:
+    saved = SavedSetup(tmp_path / "support")
+    saved.save(ADDRESS)
     app = App(
-        lambda address, key: FakeBackend(),
+        make_system(rig, permissions=permissions),
         tmp_path / "support",
         tmp_path / "logs",
-        ADDRESS,
-        saved=SavedSetup(tmp_path / "support"),
-        permissions=permissions,
-        find_app=lambda: "Terminal",
+        load_configuration(Settings(_env_file=None), saved),
+        saved,
     )
 
     async def run():
@@ -489,57 +563,74 @@ def open_with(tmp_path, permissions: FakeMacPermissions, user: PermissionUser | 
     return anyio.run(run)
 
 
-def test_both_on_asks_nothing_and_opens(tmp_path):
-    permissions = FakeMacPermissions()
+def test_both_on_asks_nothing_and_opens(rig, tmp_path):
+    permissions = FakePermissions()
     user = PermissionUser(permissions, [])
-    result = open_with(tmp_path, permissions, user)
+    result = open_with(rig, tmp_path, permissions, user)
     assert not result.isError, text_of(result.content)
     assert user.messages == []
-    assert permissions.calls == ["probe"]
+    assert permissions.requests == []
 
 
-def test_both_off_walks_through_screen_recording_then_accessibility_and_opens(tmp_path):
-    permissions = FakeMacPermissions({SCREEN, ACCESS})
+def test_both_off_walks_through_screen_recording_then_accessibility_and_opens(rig, tmp_path):
+    permissions = FakePermissions({SCREEN, ACCESS})
     user = PermissionUser(permissions, [(True, SCREEN), (True, ACCESS)])
-    result = open_with(tmp_path, permissions, user)
+    result = open_with(rig, tmp_path, permissions, user)
     assert not result.isError, text_of(result.content)
     assert "session" in text_of(result.content)
-    assert permissions.calls == [
-        "probe",
-        "request SCREEN_RECORDING",
-        "open SCREEN_RECORDING",
-        "probe",
-        "request ACCESSIBILITY",
-        "open ACCESSIBILITY",
-        "probe",
-    ]
+    assert permissions.requests == [SCREEN, ACCESS]
     assert user.messages[0].startswith("Dexter-1 needs Screen Recording for the app Terminal.")
     assert "choose Later. Dexter-1 needs no restart." in user.messages[0]
     assert user.messages[1].startswith("Dexter-1 needs Accessibility for the app Terminal.")
     assert "Quit & Reopen" not in user.messages[1]
 
 
-def test_no_fails_with_every_permission_still_to_switch_on(tmp_path):
-    permissions = FakeMacPermissions({SCREEN, ACCESS})
+def test_one_grant_that_covers_both_asks_no_form_for_the_second(rig, tmp_path):
+    permissions = FakePermissions({SCREEN, ACCESS})
+    user = PermissionUser(permissions, [(True, SCREEN)])
+    permissions.covers = {SCREEN: {ACCESS}}
+    permissions.grants_on_request = True
+    result = open_with(rig, tmp_path, permissions, user)
+    assert not result.isError, text_of(result.content)
+    assert user.messages == []
+    assert permissions.requests == [SCREEN]
+
+
+def test_no_fails_with_every_permission_still_to_switch_on(rig, tmp_path):
+    permissions = FakePermissions({SCREEN, ACCESS})
     user = PermissionUser(permissions, [(False, None)])
-    result = open_with(tmp_path, permissions, user)
+    result = open_with(rig, tmp_path, permissions, user)
     assert result.isError
     assert text_of(result.content).startswith("Screen Recording and Accessibility are off for the app Terminal.")
 
 
-def test_a_client_without_forms_hears_every_missing_permission_at_once(tmp_path):
-    permissions = FakeMacPermissions({SCREEN, ACCESS})
-    result = open_with(tmp_path, permissions, None)
+def test_a_yes_that_leaves_the_permission_off_is_not_asked_again(rig, tmp_path):
+    permissions = FakePermissions({SCREEN})
+    user = PermissionUser(permissions, [(True, None)])
+    result = open_with(rig, tmp_path, permissions, user)
+    assert result.isError
+    assert text_of(result.content).startswith("Screen Recording is off for the app Terminal.")
+    assert len(user.messages) == 1
+
+
+def test_a_client_without_forms_hears_the_missing_permissions_at_once(rig, tmp_path):
+    permissions = FakePermissions({SCREEN, ACCESS})
+    result = open_with(rig, tmp_path, permissions, None)
     assert result.isError
     text = text_of(result.content)
     assert text.startswith("Screen Recording and Accessibility are off for the app Terminal.")
     assert "restart" not in text.replace("needs no restart", "")
-    assert permissions.calls == [
-        "probe",
-        "request SCREEN_RECORDING",
-        "request ACCESSIBILITY",
-        "open SCREEN_RECORDING",
-    ]
+    assert permissions.requests == [SCREEN]
+
+
+def test_a_stale_process_is_told_to_reconnect_the_mcp(rig, tmp_path):
+    class Stale(FakePermissions):
+        def missing(self):
+            raise PermissionMissing([ACCESS], "stale")
+
+    result = open_with(rig, tmp_path, Stale(), None)
+    assert result.isError
+    assert "run /mcp, pick dexter and choose Reconnect" in text_of(result.content)
 
 
 def test_a_request_posts_the_three_fields_as_json():
@@ -611,3 +702,25 @@ def test_logs_older_than_the_retention_are_deleted_and_newer_ones_kept(tmp_path)
 
 def test_the_retention_is_seven_days():
     assert LOG_RETENTION_S == 7 * 24 * 3600
+
+
+def test_a_close_result_that_comes_twice_counts_once(rig, tmp_path):
+    built = own_server(rig, tmp_path)
+    result = CloseResult(SessionState(Phase.CLOSED), None, 3)
+    built.app.count_closed(result)
+    built.app.count_closed(result)
+    assert Usage(tmp_path / "support").pointers_played() == 3
+
+
+def test_setup_still_shows_the_form_and_the_remote_choices_when_uv_is_unset(rig, tmp_path, monkeypatch, memory_keyring):
+    class Hooks:
+        def device(self) -> str:
+            return "cuda:0"
+
+    monkeypatch.delenv("UV", raising=False)
+    runtime = InstalledRuntime(Hooks(), tmp_path, tmp_path, object())
+    built = Built(rig, tmp_path, Servers({(DEFAULT_OWN_URL, None): FOUND}), HostedApi(), local=SimpleNamespace(made=lambda: runtime))
+    user = User([{"server": OWN_CHOICE}, {"connect": True}])
+    (result,) = built.call(user, ("setup", {}))
+    assert text_of(result.content) == f"Dexter-1 is set up with your own server at {DEFAULT_OWN_URL}."
+    assert "Local inference is not ready" in user.messages[0]

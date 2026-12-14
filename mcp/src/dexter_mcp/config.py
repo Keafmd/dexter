@@ -1,3 +1,5 @@
+import sys
+
 SERVER_NAME = "dexter"
 DISTRIBUTION = "dexter-mcp"
 SETUP_FROM_ENVIRONMENT = (
@@ -16,7 +18,41 @@ THIS_MAC_DONE = (
     "Dexter-1 is set up to run on this Mac. The first act installs the server and downloads the model, about 6 GB. "
     "That can take several minutes. Later starts take seconds."
 )
-LOGGER_NAMES = ("dexter_client", "dexter_mcp", "vla_client")
+LOGGER_NAMES = (
+    "dexter_client",
+    "dexter_mac",
+    "dexter_windows",
+    "dexter_linux",
+    "dexter_setup",
+    "dexter_mcp",
+    "vla_client",
+)
+LOG_RETENTION_S = 7 * 24 * 3600
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+WAITLIST_URL = "https://demo.steelmanlabs.com/waitlist"
+WAITLIST_TIMEOUT_S = 15.0
+SHOWN_SIDE = 1280
+IMAGE_MAX_SIDE = 2576
+IMAGE_MAX_TOKENS = 4784
+IMAGE_TOKEN_SIDE = 28
+KEY_REFUSED_TEXT = (
+    "The server refused the API key. Call setup to enter a new key. "
+    "If DEXTER_API_KEY is set in the environment of the dexter-mcp command, change it there instead and restart the MCP."
+)
+TOOK_CONTROL_TEXT = (
+    "the user took control of the mouse. Ask the user before you go on. Then call close, and the next act opens a new "
+    "session"
+)
+LOST_MOUSE_SUFFIX = "Ask the user before you go on. Then call close, and the next act opens a new session"
+NO_RESTART_TEXT = "If macOS offers Quit & Reopen, choose Later. Dexter-1 needs no restart."
+RECONNECT_TEXT = (
+    "Accessibility is on, but this running MCP started before it was on and cannot move the mouse yet. "
+    "Reconnect the dexter MCP: in Claude Code, run /mcp, pick dexter and choose Reconnect. The conversation stays. "
+    "Then call act again."
+)
+CHANGE_DISPLAY_CHOICE = "Change the shared display"
+DISPLAY_CHANGED = "The saved display choice is cleared. The next act asks the desktop which display to share."
+LOCAL_UNSUPPORTED_TEXT = "The saved setup runs Dexter-1 on this computer, and this computer cannot run it. Call setup to pick another server."
 
 SWITCHED_FORM = {
     "type": "object",
@@ -170,3 +206,85 @@ PIXEL_X = "x in pixels of the last frame."
 PIXEL_Y = "y in pixels of the last frame."
 NAMED_KEYS = ("enter", "esc", "tab", "backspace", "delete", "space", "up", "down", "left", "right", "cmd", "shift", "ctrl", "alt")
 KEYS_DESCRIPTION = f'Such as ["cmd", "a"]. A key is one character or a pynput Key name, such as {", ".join(NAMED_KEYS)}.'
+
+ON_WINDOWS = sys.platform == "win32"
+ON_LINUX = sys.platform.startswith("linux")
+WINDOWS_INSTRUCTION_CHANGES = (
+    ("on this Mac's real screen.", "on this PC's real screen."),
+    ('such as ["cmd", "a"] for a shortcut', 'such as ["ctrl", "a"] for a shortcut'),
+    (
+        """macOS can end the screen capture when another app stops its own screen recording. The news then says "screen capture
+restarted", and the session goes on. A pointer action that played then fails with "screen capture restarted" and holds
+the batch: send it again by its id. If it fails that way on every try, tell the user that another app keeps
+recording the screen. When the capture cannot come back, the session fails with "screen capture lost".
+Call close, then act to start a new session. If the text says Screen Recording is off, ask the user to switch it on
+first.""",
+        """When Windows ends the screen capture, for example because the display changed, the session fails with "screen
+capture lost". Call close, then act to start a new session. Windows keeps the lock screen and UAC prompts out of the
+frames and out of reach, and it drops input to apps that run as administrator unless this MCP does too.""",
+    ),
+    (
+        "Check the app name in the menu bar of the last frame before them.",
+        "Check in the last frame which window is in front before them.",
+    ),
+    (
+        """The act that opens a session walks the user through the macOS permissions
+in forms when one is off. No restart is needed. """,
+        "",
+    ),
+)
+LINUX_INSTRUCTION_CHANGES = (
+    ("on this Mac's real screen.", "on this computer's real screen."),
+    ('such as ["cmd", "a"] for a shortcut', 'such as ["ctrl", "a"] for a shortcut'),
+    (
+        WINDOWS_INSTRUCTION_CHANGES[2][0],
+        """When the desktop ends the screen capture, the session fails with "screen capture lost". Call close, then act to
+start a new session. On Wayland the desktop asks the user to share a display at the first act, and the user can pick
+another display with setup.""",
+    ),
+    (WINDOWS_INSTRUCTION_CHANGES[3][0], WINDOWS_INSTRUCTION_CHANGES[3][1]),
+    (WINDOWS_INSTRUCTION_CHANGES[4][0], ""),
+)
+
+
+def with_changes(text: str, changes: tuple[tuple[str, str], ...]) -> str:
+    for old, new in changes:
+        if text.count(old) != 1:
+            raise ValueError(f"the change of {old[:50]!r} matches {text.count(old)} times, not once")
+        text = text.replace(old, new)
+    return text
+
+
+MAC_INSTRUCTIONS = INSTRUCTIONS
+if ON_WINDOWS:
+    INSTRUCTIONS = with_changes(MAC_INSTRUCTIONS, WINDOWS_INSTRUCTION_CHANGES)
+    THIS_MAC_CHOICE = "This PC"
+    THIS_MAC_UNSUPPORTED = (
+        "The saved setup runs Dexter-1 on this PC, and this PC cannot run it. It needs an NVIDIA GPU and its driver. "
+        "Call setup to pick another server."
+    )
+    THIS_MAC_DONE = (
+        "Dexter-1 is set up to run on this PC's NVIDIA GPU. The first act installs the server and downloads the model, "
+        "about 6 GB. That can take several minutes. Later starts take about half a minute."
+    )
+    HOSTED_KEY_TEXT = (
+        "Paste your Steelman API key. It goes to the Dexter-1 MCP and the Windows Credential Manager, not to Claude."
+    )
+    KEYS_DESCRIPTION = (
+        f'Such as ["ctrl", "a"]. A key is one character or a pynput Key name, such as {", ".join(NAMED_KEYS)}. '
+        "cmd is the Windows key. A letter, digit or unshifted punctuation mark names its key on a US keyboard, "
+        "whatever the keyboard layout."
+    )
+elif ON_LINUX:
+    INSTRUCTIONS = with_changes(MAC_INSTRUCTIONS, LINUX_INSTRUCTION_CHANGES)
+    THIS_MAC_CHOICE = "This computer"
+    THIS_MAC_UNSUPPORTED = LOCAL_UNSUPPORTED_TEXT
+    THIS_MAC_DONE = (
+        "Dexter-1 is set up to run on this computer's NVIDIA GPU. The first act installs the server and downloads the "
+        "model, about 6 GB. That can take several minutes. Later starts take about half a minute."
+    )
+    HOSTED_KEY_TEXT = "Paste your Steelman API key. It goes to the Dexter-1 MCP and the system keyring, not to Claude."
+    KEYS_DESCRIPTION = (
+        f'Such as ["ctrl", "a"]. A key is one character or a pynput Key name, such as {", ".join(NAMED_KEYS)}. '
+        "cmd is the Super key."
+    )
