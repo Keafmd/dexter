@@ -1,10 +1,9 @@
-import os
 import socket
 import struct
 import subprocess
 
 import pytest
-from conftest import requires_pipewire
+from native_support import requires_pipewire
 
 pytestmark = requires_pipewire
 

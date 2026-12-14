@@ -1,11 +1,12 @@
 import os
+import platform
 import subprocess
 import sys
 import zipfile
 from pathlib import Path
 
 import pytest
-from conftest import ROOT, requires_pipewire
+from native_support import ROOT, requires_pipewire
 
 PYPROJECT = """[build-system]
 requires = ["hatchling"]
@@ -82,7 +83,6 @@ def test_a_value_other_than_1_fails_the_build(project):
 
 @requires_pipewire
 def test_with_the_variable_the_wheel_carries_an_executable_child_and_a_platform_tag(project):
-    import platform
 
     result = build_wheel(project, DEXTER_BUILD_CAPTURE_CHILD="1")
     assert result.returncode == 0, result.stderr + result.stdout
@@ -97,7 +97,6 @@ def test_with_the_variable_the_wheel_carries_an_executable_child_and_a_platform_
 
 
 def glibc_tag() -> str:
-    import platform
 
     major, minor = platform.libc_ver()[1].split(".")[:2]
     return f"{major}_{minor}"
