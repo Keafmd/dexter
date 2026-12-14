@@ -4,7 +4,7 @@ Status: executing
 Branch: public-client-api
 Worktree: .worktrees/public-client-api
 Goal: Python apps and plugin users can run gestures and batches with local inference on Mac, Windows and Linux under X11 or Wayland.
-Mode: interactive
+Mode: hands-off
 
 ## Context
 
@@ -676,3 +676,14 @@ Run both Linux backends with local and remote inference. Test contention between
 ### Windows
 
 Record the results of the clean installation and live gesture checks from phase 11 for each host. Include the release version, graphics card, selected server and evidence of process cleanup.
+
+## Conclusion
+
+### Hands-off decisions
+
+- uplan: plan auto-approved after the user asked to prepare execution.
+- uplan: `jeepney` is the D-Bus library for the Wayland portal, because it is pure Python and passes file descriptors.
+- uexecute: each lane runs in its own worktree `.worktrees/pca-<phase>` on branch `pca/<phase>` and merges into `public-client-api` without fast-forward.
+
+### Deferred (needs user input)
+
