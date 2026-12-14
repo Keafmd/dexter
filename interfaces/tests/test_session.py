@@ -20,6 +20,7 @@ from interfaces.tests.fakes import (
     wait_until,
 )
 from vla_client import session as connection
+from vla_client.config import KEY_REFUSED_PREFIX
 from vla_client.screen import CaptureLost, CaptureRestart, ScreenPoint
 from vla_client.session import (
     ActionFailed,
@@ -36,6 +37,7 @@ from vla_client.session import (
     StepPlayer,
 )
 from vla_protocol import (
+    CLOSE_KEY_REFUSED,
     ActionsMessage,
     CombineRule,
     CombineRuleName,
@@ -248,8 +250,10 @@ def test_a_refused_key_or_version_is_not_retried(session_on, code, text):
         session = session_on(ready_api(server.url))
         session.open()
         assert wait_until(lambda: session.state().phase is Phase.FAILED)
-        assert session.state().detail == text
+        refused = code == CLOSE_KEY_REFUSED
+        assert session.state().detail == (f"{KEY_REFUSED_PREFIX}: {text}" if refused else text)
         assert len(server.connections) == 1
+        assert isinstance(session.open_failure(), KeyRefused) is refused
 
 
 def test_a_drop_after_a_press_fails(session_on):

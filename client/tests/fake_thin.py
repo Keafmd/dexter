@@ -22,6 +22,7 @@ class FakeThin:
         self.calls: list[str] = []
         self.close_count = 0
         self.open_error: Exception | None = None
+        self.failure: Exception | None = None
         self.close_error: Exception | None = None
         self.lock = threading.Lock()
         self.play_started = threading.Event()
@@ -42,6 +43,9 @@ class FakeThin:
 
     def ready(self) -> None:
         self.set_state(SessionState(Phase.READY, model="default-model"))
+
+    def open_failure(self) -> Exception | None:
+        return self.failure
 
     def open(self) -> None:
         self.order.append("thin_open")

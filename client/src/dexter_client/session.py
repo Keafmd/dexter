@@ -186,7 +186,12 @@ class DexterSession:
         self.refusal = refusal
 
     def error_for(self, state: SessionState) -> Exception:
-        return self.refusal if self.refusal is not None else SessionEnded(state)
+        if self.refusal is not None:
+            return self.refusal
+        failure = None if self.thin is None else self.thin.open_failure()
+        if isinstance(failure, KeyRefused):
+            return failure
+        return SessionEnded(state)
 
     @property
     def error(self) -> Exception | None:

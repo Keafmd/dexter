@@ -158,6 +158,8 @@ class Refused(Exception): ...
 class Session(Protocol):
     def open(self) -> None: ...
 
+    def open_failure(self) -> Exception | None: ...
+
     def close(self) -> None: ...
 
     def state(self) -> SessionState: ...
@@ -883,13 +885,15 @@ def open_once(
 
 def refusal_of(
     error: websockets.exceptions.ConnectionClosed | websockets.exceptions.InvalidStatus,
-) -> Busy | Unreachable | SessionLost:
+) -> Busy | Unreachable | SessionLost | KeyRefused:
     if isinstance(error, websockets.exceptions.InvalidStatus):
         status = error.response.status_code
         if status in HTTP_KEY_REFUSED:
-            return SessionLost(f"the server refused the session key with HTTP {status}")
+            return KeyRefused(f"the server refused the session key with HTTP {status}", status)
         return Unreachable(f"HTTP {status}")
     info = close_info(error)
+    if info.code == CLOSE_KEY_REFUSED:
+        return KeyRefused(info.reason or info.shown())
     if info.code == CLOSE_POLICY:
         return Busy(info.reason)
     if info.reconnects:
@@ -1330,6 +1334,7 @@ class ThinSession:
         self.display: Rect | None = None
         self.link: Link | None = None
         self.cleanup_errors: list[Exception] = []
+        self.failure: Exception | None = None
 
     def open(self) -> None:
         with self.lock:
@@ -1417,6 +1422,7 @@ class ThinSession:
             log.info("the open was cancelled")
         except Exception as error:
             log.exception("the live session did not open")
+            self.failure = error
             self.finish(Phase.FAILED, reason_of(error))
 
     def run_reconnect(self) -> None:
@@ -1426,7 +1432,11 @@ class ThinSession:
             log.info("the reconnect was cancelled")
         except Exception as error:
             log.exception("the live session did not reconnect")
+            self.failure = error
             self.finish(Phase.FAILED, reason_of(error))
+
+    def open_failure(self) -> Exception | None:
+        return self.failure
 
     def establish(self) -> None:
         retries = Retries(RETRY)

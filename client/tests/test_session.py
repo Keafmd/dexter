@@ -353,6 +353,17 @@ def test_connect_raises_key_refused_when_the_hosted_api_refuses_the_key(fake_pla
     assert not fake_platform.lock_state.held
 
 
+def test_connect_raises_key_refused_when_the_session_server_refuses_the_key(fake_platform, thin_factory, local_address):
+    def refuse(thin):
+        thin.failure = KeyRefused("the session key is wrong")
+        thin.set_state(SessionState(Phase.FAILED, "the session key is wrong"))
+
+    thin_factory.configure = refuse
+    with pytest.raises(KeyRefused, match="the session key is wrong"):
+        connect(fake_platform, local_address, ready_within_s=5)
+    assert not fake_platform.lock_state.held
+
+
 def test_a_shorter_deadline_ends_on_a_fake_clock_with_not_ready(fake_platform, thin_factory, local_address):
     session = open_session(fake_platform, local_address)
     clock = FakeClock()
