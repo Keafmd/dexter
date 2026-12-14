@@ -44,6 +44,7 @@ class WaylandPlatform:
         self.bus_factory = bus_factory
         self.child_command = default_child_command() if child_command is None else child_command
         self.link: Link | None = None
+        self.denial: str | None = None
         self.watch: WaylandWatch | None = None
 
     def require_link(self, what: str) -> Link:
@@ -51,9 +52,14 @@ class WaylandPlatform:
         if link is None:
             raise PermissionMissing(
                 [Permission.SCREEN_SHARING, Permission.REMOTE_CONTROL],
-                f"{what} needs an approved Wayland session. {RECOVERY}",
+                f"{what} needs an approved Wayland session. {self.recovery()}",
             )
         return link
+
+    def recovery(self) -> str:
+        if self.denial is None:
+            return RECOVERY
+        return f"{self.denial}. {RECOVERY} Tick \"Allow Remote Interaction\" in the prompt."
 
     def desktop(self) -> Desktop:
         return WaylandDesktop(self.require_link("input"))
@@ -74,11 +80,13 @@ class WaylandPlatform:
         return self.tokens.load() is not None
 
     def attempt(self) -> None:
+        self.denial = None
         bus = self.bus_factory()
         try:
             portal = open_portal(bus, self.tokens)
-        except PortalDenied:
+        except PortalDenied as denied:
             bus.close()
+            self.denial = str(denied)
             return
         except BaseException:
             bus.close()

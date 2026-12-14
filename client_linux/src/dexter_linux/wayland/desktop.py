@@ -10,9 +10,20 @@ from dexter_linux.wayland.link import Link
 from vla_client.screen import ButtonName, MouseCommand, ScreenPoint, WindowInfo
 from vla_protocol import Rect
 
+TYPEABLE_NAMED = "\n\t"
+
 
 class CursorUnavailable(RuntimeError):
     pass
+
+
+def keysym_for_typed_character(character: str, index: int) -> int:
+    if character in TYPEABLE_NAMED or " " <= character <= "~":
+        return keysym_for_character(character)
+    raise ValueError(
+        f"cannot type {character!r} at position {index}: Wayland gives no access to the keyboard layout, "
+        "so Dexter types only ASCII there"
+    )
 
 
 class WaylandDesktop:
@@ -93,15 +104,10 @@ class WaylandDesktop:
                 self.release_keysyms(held)
 
     def type_text(self, text: str, stopped: Event) -> None:
-        for index, character in enumerate(text):
+        keysyms = [keysym_for_typed_character(character, index) for index, character in enumerate(text)]
+        for keysym in keysyms:
             if stopped.is_set():
                 return
-            try:
-                keysym = keysym_for_character(character)
-            except ValueError as error:
-                raise ValueError(
-                    f"cannot type {character!r} at position {index}; the {index} characters before it were typed"
-                ) from error
             self.press_keysyms([keysym])
 
     def press_keys(self, keys: Sequence[str], stopped: Event) -> None:

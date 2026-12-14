@@ -1,3 +1,4 @@
+import re
 import sys
 from threading import Event
 
@@ -162,11 +163,13 @@ def test_typing_sends_a_keysym_press_and_release_per_character(rig):
     ]
 
 
-def test_typing_stops_at_a_character_it_cannot_send_and_says_where(rig):
+@pytest.mark.parametrize("text, position, character", [("ab\x01c", 2, "\x01"), ("Dexter live \u00e9!", 12, "\u00e9"), ("ok \u4e2d", 3, "\u4e2d"), ("a\r", 1, "\r")])
+def test_typing_refuses_any_non_ascii_character_before_sending_anything(rig, text, position, character):
     desktop, bus, _ = rig
-    with pytest.raises(ValueError, match="position 2; the 2 characters before it were typed"):
-        desktop.type_text("ab\x01c", Event())
-    assert len(bus.notifications()) == 4
+    message = re.escape(f"cannot type {character!r} at position {position}")
+    with pytest.raises(ValueError, match=message + ".*no access to the keyboard layout.*only ASCII"):
+        desktop.type_text(text, Event())
+    assert bus.notifications() == []
 
 
 def test_a_stopped_typing_run_sends_no_more(rig):
