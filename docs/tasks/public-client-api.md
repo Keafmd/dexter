@@ -677,6 +677,16 @@ Run both Linux backends with local and remote inference. Test contention between
 
 Record the results of the clean installation and live gesture checks from phase 11 for each host. Include the release version, graphics card, selected server and evidence of process cleanup.
 
+### Live results
+
+All live runs use the local MLX server on the Mac with the model dexter-1-0.8b. Scripts and logs are in the integration worktree's `tmp/`.
+
+- Mac, public API with `MacPlatform`, script `tmp/live_mac.py`: pass. A model pointer clicked "Beta" in an osascript dialog, and the dialog returned Beta. A pointer click, `type_text` and Enter filled a text field with "dexter live". A second process moving the mouse for 3 s during a pointer step ended the batch with `UserTookControl`, and the next gesture raised `UserTookControl`.
+- Mac: osascript dialogs sit on window layer 8, and the window list keeps layer 0 only, so the check watches a screen area around the dialog.
+- Linux X11 in Docker, Xephyr inside Xvfb with openbox, wheels installed with `uv pip`, script `tmp/x11live/live_x11.py`: the model pointer clicked "Beta" in xmessage, which printed Beta. A second pointer moving through Xvfb outside XTEST ended the batch with `UserTookControl`.
+- Linux X11 typing failed: `type_text("dexter live")` and Enter reached an xterm as an empty line. pynput dropped every character and raised nothing.
+- Linux install failed on stock Ubuntu 24.04: `dexter-linux` depends on pynput, pynput depends on evdev, and evdev builds from source with gcc and kernel headers. The X11 runs above exclude evdev with a uv override until the fix lands.
+
 ## Conclusion
 
 ### Hands-off decisions
@@ -708,6 +718,8 @@ Record the results of the clean installation and live gesture checks from phase 
 - PH4 gap: a `ws://` server that refuses the key ends as `SessionEnded`, because `ThinSession` turns the close code into text. Fixed on the integration branch before review.
 - PH5: Windows code is ported from Kevin's branch with fail-fast changes: an unset `LOCALAPPDATA`, a failed wheel-lines query and unexpected lock errors raise.
 - PH7: the real GNOME portal in a headless container answered `CreateSession`, `SelectDevices` and `SelectSources`. `Start` waited for the consent dialog. The takeover lag window of 0.3 seconds is unmeasured until a live run.
+- Added lane `pca/watch`: a mouse watch that dies ends the session with `TakeoverLost`, a `SessionError`. `Platform.watch_mouse` takes `on_failure`. Without it a dead watcher let Dexter play on with no takeover check.
+- Added lane `pca/xtest`: `dexter-linux` drops pynput and drives X11 input through python-xlib XTEST, because pynput pulls evdev, which needs a compiler and kernel headers, and pynput's X11 typing dropped characters in the live run.
 
 ### Deferred (needs user input)
 
