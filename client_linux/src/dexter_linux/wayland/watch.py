@@ -38,6 +38,14 @@ class SentLog:
             while len(self.entries) > 1 and self.entries[1][0] < at - config.SENT_HISTORY_S:
                 self.entries.popleft()
 
+    def latest_at(self, at: float) -> float | None:
+        with self.lock:
+            entries = list(self.entries)
+        for sent_at, _ in reversed(entries):
+            if sent_at <= at:
+                return sent_at
+        return None
+
     def explains(self, x: float, y: float, at: float) -> bool:
         window_start = at - config.LAG_WINDOW_S
         with self.lock:
@@ -56,28 +64,58 @@ class CursorJudge:
     def __init__(self, sent: SentLog) -> None:
         self.sent = sent
         self.anchor: tuple[float, float] | None = None
-        self.left = False
+        self.resting: tuple[float, float] | None = None
+        self.off = False
+        self.departure_pending = False
+        self.accounted = -math.inf
 
     def judge(self, observation: Observation) -> Verdict:
         if observation.state == CURSOR_UNKNOWN:
             return Verdict.UNKNOWN
         if observation.state == CURSOR_OFF_DISPLAY:
-            self.anchor = None
-            self.left = True
-            return Verdict.LEFT_DISPLAY
+            return self.judge_off(observation.at)
         if observation.state != CURSOR_ON_DISPLAY:
             raise ValueError(f"unknown cursor state {observation.state}")
         point = (observation.x, observation.y)
+        if self.off:
+            self.off = False
+            self.departure_pending = False
+            self.anchor = point
+            if self.resting is not None and self.near(point, self.resting):
+                return Verdict.STILL
+            return self.explained(point, observation.at)
         if self.anchor is None:
             self.anchor = point
-            if not self.left:
-                return Verdict.STILL
-            self.left = False
-            return self.explained(point, observation.at)
-        if math.hypot(point[0] - self.anchor[0], point[1] - self.anchor[1]) <= config.POSITION_TOLERANCE_PX:
+            return Verdict.STILL
+        if self.near(point, self.anchor):
             return Verdict.STILL
         self.anchor = point
         return self.explained(point, observation.at)
+
+    def judge_off(self, at: float) -> Verdict:
+        latest = self.sent.latest_at(at)
+        if not self.off:
+            self.off = True
+            self.resting = self.anchor
+            self.anchor = None
+            if self.resting is None:
+                self.accounted = -math.inf if latest is None else latest
+            else:
+                self.departure_pending = True
+        if latest is not None and at - latest <= config.LAG_WINDOW_S:
+            return Verdict.STILL
+        if self.departure_pending:
+            self.departure_pending = False
+            self.accounted = -math.inf if latest is None else latest
+            return Verdict.LEFT_DISPLAY
+        if latest is not None and latest > self.accounted:
+            self.accounted = latest
+            return Verdict.LEFT_DISPLAY
+        return Verdict.STILL
+
+    @staticmethod
+    def near(a: tuple[float, float], b: tuple[float, float]) -> bool:
+        return math.hypot(a[0] - b[0], a[1] - b[1]) <= config.POSITION_TOLERANCE_PX
 
     def explained(self, point: tuple[float, float], at: float) -> Verdict:
         return Verdict.DEXTER if self.sent.explains(point[0], point[1], at) else Verdict.USER

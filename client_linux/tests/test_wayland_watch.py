@@ -83,26 +83,85 @@ def test_a_slow_drift_adds_up_to_user_movement(judged):
     assert verdict.USER in results
 
 
-def test_the_cursor_leaving_the_display_is_reported_each_time(judged):
+def test_a_cursor_that_leaves_the_display_with_no_dexter_move_is_one_user_report(judged):
     _, judge, verdict = judged
     judge.judge(seen(100, 100, 0.0))
-    assert judge.judge(seen(None, None, 0.1, state=2)) is verdict.LEFT_DISPLAY
-    assert judge.judge(seen(None, None, 0.2, state=2)) is verdict.LEFT_DISPLAY
+    results = [judge.judge(seen(None, None, 0.1 + step * 0.02, state=2)) for step in range(200)]
+    assert results[0] is verdict.LEFT_DISPLAY
+    assert set(results[1:]) == {verdict.STILL}
+
+
+def test_a_cursor_that_leaves_long_after_a_dexter_move_is_one_user_report(judged):
+    sent, judge, verdict = judged
+    judge.judge(seen(100, 100, 0.0))
+    sent.record(ScreenPoint(100, 100), 0.05)
+    assert judge.judge(seen(None, None, 5.0, state=2)) is verdict.LEFT_DISPLAY
+    assert judge.judge(seen(None, None, 5.02, state=2)) is verdict.STILL
+
+
+def test_a_cursor_that_is_off_the_display_from_the_start_is_never_reported(judged):
+    _, judge, verdict = judged
+    results = [judge.judge(seen(None, None, step * 0.02, state=2)) for step in range(200)]
+    assert set(results) == {verdict.STILL}
+
+
+def test_a_dexter_move_that_an_off_cursor_does_not_follow_is_reported_once_after_the_lag_window(judged):
+    sent, judge, verdict = judged
+    judge.judge(seen(None, None, 0.0, state=2))
+    sent.record(ScreenPoint(300, 200), 1.0)
+    results = [judge.judge(seen(None, None, 1.0 + step * 0.02, state=2)) for step in range(1, 100)]
+    assert results.count(verdict.LEFT_DISPLAY) == 1
+    assert results.index(verdict.LEFT_DISPLAY) * 0.02 > 0.5 - 0.02
+
+
+def test_a_dexter_move_in_the_lag_window_defers_the_report_of_a_departure(judged):
+    sent, judge, verdict = judged
+    judge.judge(seen(100, 100, 0.0))
+    sent.record(ScreenPoint(300, 200), 1.0)
+    assert judge.judge(seen(None, None, 1.05, state=2)) is verdict.STILL
+    assert judge.judge(seen(None, None, 1.0 + 0.5 + 0.1, state=2)) is verdict.LEFT_DISPLAY
+    assert judge.judge(seen(None, None, 3.0, state=2)) is verdict.STILL
+
+
+def test_each_dexter_move_that_the_cursor_does_not_follow_is_new_evidence(judged):
+    sent, judge, verdict = judged
+    judge.judge(seen(None, None, 0.0, state=2))
+    sent.record(ScreenPoint(300, 200), 1.0)
+    assert judge.judge(seen(None, None, 2.0, state=2)) is verdict.LEFT_DISPLAY
+    sent.record(ScreenPoint(310, 200), 3.0)
+    assert judge.judge(seen(None, None, 4.0, state=2)) is verdict.LEFT_DISPLAY
+    assert judge.judge(seen(None, None, 4.02, state=2)) is verdict.STILL
+
+
+def test_a_cursor_that_comes_back_after_a_dexter_move_within_the_lag_window_is_quiet(judged):
+    sent, judge, verdict = judged
+    judge.judge(seen(None, None, 0.0, state=2))
+    sent.record(ScreenPoint(300, 200), 1.0)
+    assert judge.judge(seen(None, None, 1.1, state=2)) is verdict.STILL
+    assert judge.judge(seen(300, 200, 1.25)) is verdict.DEXTER
+    assert judge.judge(seen(300, 200, 3.0)) is verdict.STILL
+
+
+def test_a_hidden_cursor_that_reappears_where_it_was_is_still(judged):
+    _, judge, verdict = judged
+    judge.judge(seen(100, 100, 0.0))
+    judge.judge(seen(None, None, 0.1, state=2))
+    assert judge.judge(seen(100, 100, 3.0)) is verdict.STILL
 
 
 def test_a_cursor_coming_back_from_off_the_display_is_the_user(judged):
     _, judge, verdict = judged
     judge.judge(seen(100, 100, 0.0))
     judge.judge(seen(None, None, 0.1, state=2))
-    assert judge.judge(seen(100, 100, 0.2)) is verdict.USER
+    assert judge.judge(seen(400, 300, 0.2)) is verdict.USER
 
 
 def test_a_cursor_that_comes_back_to_a_sent_position_is_dexter(judged):
     sent, judge, verdict = judged
     judge.judge(seen(100, 100, 0.0))
     judge.judge(seen(None, None, 0.1, state=2))
-    sent.record(ScreenPoint(100, 100), 0.15)
-    assert judge.judge(seen(100, 100, 0.2)) is verdict.DEXTER
+    sent.record(ScreenPoint(400, 300), 0.15)
+    assert judge.judge(seen(400, 300, 0.2)) is verdict.DEXTER
 
 
 def test_an_unknown_cursor_is_unknown(judged):
@@ -152,7 +211,7 @@ def test_the_watch_refuses_to_start_when_the_cursor_stays_unknown(monkeypatch):
         link.close()
 
 
-def test_a_cursor_off_the_display_reaches_the_callback_on_every_poll(monkeypatch):
+def test_a_cursor_that_stays_off_the_display_never_reaches_the_callback(monkeypatch):
     monkeypatch.setattr(wl("config"), "CURSOR_POLL_S", 0.01)
     reports: list[float] = []
     link, watch = collect("off", reports)
@@ -162,7 +221,7 @@ def test_a_cursor_off_the_display_reaches_the_callback_on_every_poll(monkeypatch
         watch.stop()
     finally:
         link.close()
-    assert len(reports) >= 5
+    assert reports == []
 
 
 def test_a_still_cursor_never_reaches_the_callback(monkeypatch):
