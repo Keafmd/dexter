@@ -734,3 +734,5 @@ All live runs use the local MLX server on the Mac with the model dexter-1-0.8b. 
 
 ### Deferred (needs user input)
 
+- Wayland typing: `type_text` refuses any character outside printable ASCII, newline and tab, because the portal gives no keyboard layout and mutter drops unknown keysyms without an error. Full layout support needs a keymap source, such as libei through the RemoteDesktop `ConnectToEIS` call, which sends the XKB keymap. Decide whether the release ships with the ASCII limit.
+
