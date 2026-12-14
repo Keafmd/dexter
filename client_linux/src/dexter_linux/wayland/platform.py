@@ -1,0 +1,110 @@
+import importlib
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+from dexter_client.permissions import Permission, PermissionMissing
+from dexter_client.platform import MouseWatch, ScreenLock, UserMouseHandler
+from dexter_linux.lock import screen_lock
+from dexter_linux.wayland import config
+from dexter_linux.wayland.capture import WaylandFrameSource
+from dexter_linux.wayland.desktop import WaylandDesktop
+from dexter_linux.wayland.link import RECOVERY, Link
+from dexter_linux.wayland.permissions import WaylandPermissions
+from dexter_linux.wayland.portal import Bus, PortalDenied, open_portal
+from dexter_linux.wayland.tokens import MemoryTokenStore, RestoreTokenStore
+from dexter_linux.wayland.watch import WaylandWatch
+from vla_client.screen import Desktop, FrameSource
+from vla_protocol import Platform as ProtocolPlatform
+
+
+class MissingCaptureChild(RuntimeError):
+    pass
+
+
+def default_child_command() -> list[str]:
+    return [str(Path(__file__).with_name(config.CHILD_NAME))]
+
+
+def default_bus() -> Bus:
+    return importlib.import_module("dexter_linux.wayland.bus").open_session_bus()
+
+
+class WaylandPlatform:
+    name = ProtocolPlatform.LINUX
+
+    def __init__(
+        self,
+        token_store: RestoreTokenStore | None = None,
+        *,
+        bus_factory: Callable[[], Bus] = default_bus,
+        child_command: list[str] | None = None,
+    ) -> None:
+        self.tokens: RestoreTokenStore = MemoryTokenStore() if token_store is None else token_store
+        self.bus_factory = bus_factory
+        self.child_command = default_child_command() if child_command is None else child_command
+        self.link: Link | None = None
+        self.watch: WaylandWatch | None = None
+
+    def require_link(self, what: str) -> Link:
+        link = self.link
+        if link is None:
+            raise PermissionMissing(
+                [Permission.SCREEN_SHARING, Permission.REMOTE_CONTROL],
+                f"{what} needs an approved Wayland session. {RECOVERY}",
+            )
+        return link
+
+    def desktop(self) -> Desktop:
+        return WaylandDesktop(self.require_link("input"))
+
+    def capture(self) -> FrameSource:
+        return WaylandFrameSource(self.require_link("capture"))
+
+    def watch_mouse(self, callback: UserMouseHandler) -> MouseWatch:
+        watch = WaylandWatch(self.require_link("mouse watching"), callback)
+        watch.start()
+        self.watch = watch
+        return watch
+
+    def screen_lock(self) -> ScreenLock:
+        return screen_lock()
+
+    def restorable(self) -> bool:
+        return self.tokens.load() is not None
+
+    def attempt(self) -> None:
+        bus = self.bus_factory()
+        try:
+            portal = open_portal(bus, self.tokens)
+        except PortalDenied:
+            bus.close()
+            return
+        except BaseException:
+            bus.close()
+            raise
+        self.link = Link(portal, bus, self.tokens, self.child_command)
+
+    def require_child(self) -> None:
+        executable = Path(self.child_command[0])
+        if not executable.is_file():
+            raise MissingCaptureChild(
+                f"the Wayland capture executable {executable} is missing. Install the dexter-linux release wheel."
+            )
+
+    @contextmanager
+    def permissions(self) -> Iterator[WaylandPermissions]:
+        self.require_child()
+        permissions = WaylandPermissions(self)
+        try:
+            permissions.restore()
+            yield permissions
+        finally:
+            link, self.link = self.link, None
+            watch, self.watch = self.watch, None
+            try:
+                if watch is not None:
+                    watch.stop()
+            finally:
+                if link is not None:
+                    link.close()
