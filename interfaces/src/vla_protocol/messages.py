@@ -486,7 +486,7 @@ def unpack(data: bytes) -> dict:
 
 def require_version(raw: dict) -> int:
     version = raw.get("protocol_version")
-    if isinstance(version, bool) or version not in SERVED_VERSIONS:
+    if not isinstance(version, int) or isinstance(version, bool) or version not in SERVED_VERSIONS:
         raise ValueError(
             f"protocol version {version!r} is not one of {', '.join(map(str, SERVED_VERSIONS))}"
         )
