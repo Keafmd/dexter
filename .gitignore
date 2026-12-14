@@ -7,3 +7,5 @@ dist/
 .pytest_cache/
 .ruff_cache/
 .worktrees/
+docs/tasks/
+.import_linter_cache/
