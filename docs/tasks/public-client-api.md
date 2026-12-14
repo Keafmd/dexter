@@ -574,7 +574,7 @@ Phase 5, including platform selection for all three systems and the removal of `
 - IF2 [blocks]: `open_session`, `connect`, the `DexterSession` operations, `Batch`, `Frame` and the session errors from phases 3 and 4. The plugin tests must run against the real session and player.
 - IF3 [blocks]: `MacPlatform()` in `dexter_mac`. The existing plugin tests and the Mac live check need the real platform.
 - IF4 [blocks]: The setup flow, saved settings, credential store and `LocalServer` that the plugin calls. The plugin moves onto them and deletes its own copies.
-- IF5: `LocalServerHooks` with the device check, server command and process ownership, in `setup/src/dexter_setup/local_server.py`.
+- IF5: `LocalServerHooks` in `setup/src/dexter_setup/local_server.py` with `device() -> str`, `spawn(command: list[str], log: BinaryIO) -> subprocess.Popen[bytes]` and `stop(process: subprocess.Popen[bytes]) -> None`. `device()` raises `LocalServerError` with the reason when this computer has no supported device. `spawn` starts the process tree that `stop` ends. `LocalServer(hooks, command, logs, probe, url)` owns waiting, logs and errors.
 - IF6: `WindowsPlatform()` in `dexter_windows`.
 - IF7: `X11Platform()` in `dexter_linux`.
 - IF8: `WaylandPlatform(token_store: RestoreTokenStore | None)` and `RestoreTokenStore` with `load() -> str | None`, `replace(token: str) -> None` and `clear() -> None`.
@@ -684,6 +684,19 @@ Record the results of the clean installation and live gesture checks from phase 
 - uplan: plan auto-approved after the user asked to prepare execution.
 - uplan: `jeepney` is the D-Bus library for the Wayland portal, because it is pure Python and passes file descriptors.
 - uexecute: each lane runs in its own worktree `.worktrees/pca-<phase>` on branch `pca/<phase>` and merges into `public-client-api` without fast-forward.
+
+- uexecute: Windows and Linux launchers install every Dexter package from pinned release wheels through `uv tool run --overrides`, because stock Windows and Ubuntu lack `git`. The Mac launcher keeps its git source. A local test installed all seven packages from wheels without git.
+- uexecute: the Windows MCP configs pass `-ExecutionPolicy Bypass` to `powershell.exe`, because the stock Restricted policy blocks even signed scripts. It applies to that process only. This replaces signing in phase 10.
+
+### Deviations from plan
+
+- PH1: `ScreenBusy`, `Holder`, `MouseWatch` and `ScreenLock` live in `dexter_client/platform.py`, so the session core names them without importing `file_lock`.
+- PH1: `ButtonName` lives in `vla_client/screen.py`, because `Desktop` needs it and `interfaces` cannot import the client.
+- PH1: workspace packages carry no system markers in the dev group. Their native dependencies carry the markers, so import-linter can import every package on the Linux lint job.
+- PH1: `Permission` has members for X11 and Wayland besides the two Mac permissions.
+- PH1: the keyboard and scroll stop signal reached `MacDesktop`, `interfaces/tests/fakes.py`, `server/tests/test_serve.py` and the legacy call sites, because the signature change breaks them otherwise.
+- PH9: the server lock routes Windows torch and torchvision to the cu128 index through `[tool.uv.sources]` markers. Linux and Mac keep the same versions.
+- PH10: the Codex Mac entry runs the launcher directly, so `run-dexter-mcp-in-data-folder.sh` is gone.
 
 ### Deferred (needs user input)
 
