@@ -87,4 +87,40 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release upload "$GITHUB_REF_NAME" dist/*.whl --clobber
+        run: |
+          existing=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')
+          for wheel in dist/*.whl; do
+            if printf '%s\n' "$existing" | grep -Fxq "$(basename "$wheel")"; then
+              echo "the release $GITHUB_REF_NAME already holds $(basename "$wheel"), a pinned wheel is never replaced" >&2
+              exit 1
+            fi
+          done
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/*.whl
+
+  pin:
+    needs: publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - run: python3 scripts/pin_release.py "$GITHUB_REF_NAME"
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          branch="pin-$GITHUB_REF_NAME"
+          git checkout -b "$branch"
+          git add plugin/bin/run-dexter-mcp.sh plugin-windows/bin/run-dexter-mcp.ps1
+          git commit -m "Pin the launchers to the $GITHUB_REF_NAME release"
+          git push origin "$branch"
+          gh pr create --base main --head "$branch" --title "Pin the launchers to the $GITHUB_REF_NAME release" --body "Pins the sha256 of every $GITHUB_REF_NAME release wheel and the commit of the tag in both launchers."

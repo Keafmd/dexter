@@ -105,7 +105,7 @@ PLAYGROUND = PLUGIN_DIR / "playground.html"
 UV_VERSION_LINE = re.compile(r"^UV_VERSION=(?P<version>\S+)$", re.MULTILINE)
 VERSION_LINE = re.compile(r"^DEXTER_VERSION=(?P<version>\S+)$", re.MULTILINE)
 SOURCE_LINE = re.compile(
-    r'^DEXTER_SOURCE="git\+https://github\.com/Steelman-Labs/dexter@v\$DEXTER_VERSION#subdirectory=mcp"$',
+    r'^DEXTER_SOURCE="git\+https://github\.com/Steelman-Labs/dexter@(?P<ref>v\$DEXTER_VERSION|[0-9a-f]{40})#subdirectory=mcp"$',
     re.MULTILINE,
 )
 RELEASE_URL_LINE = re.compile(
@@ -342,12 +342,21 @@ def test_the_launcher_names_the_windows_plugin_on_windows(tmp_path):
     assert opened(tmp_path) == []
 
 
+EMPTY_PIN = re.compile(r'^((?:LINUX_\w+_WHEEL_NAME|\w+_WHEEL_SHA256))=".*"$', re.MULTILINE)
+
+
+def unpinned_launcher(folder: Path) -> Path:
+    launcher = folder / "unpinned-launcher.sh"
+    launcher.write_text(EMPTY_PIN.sub(r'\1=""', LAUNCHER.read_text()))
+    return launcher
+
+
 @pytest.mark.parametrize("machine", ["x86_64", "aarch64"])
 def test_the_linux_launcher_refuses_while_no_wheel_is_pinned(tmp_path, machine):
     data_dir = tmp_path / "plugin data"
     bin_dir = fake_tools(tmp_path, system="Linux", machine=machine, opener="xdg-open")
     fake_uv(data_dir, tmp_path)
-    result = start(data_dir, bin_dir)
+    result = start(data_dir, bin_dir, unpinned_launcher(tmp_path))
     assert result.returncode != 0
     assert result.stdout == ""
     assert "no Linux wheel is pinned for this release" in result.stderr
@@ -383,7 +392,7 @@ OVERRIDDEN = [
 
 
 def pin(text: str, variable: str, value: str) -> str:
-    text, count = re.subn(rf'^{variable}=""$', f'{variable}="{value}"', text, flags=re.MULTILINE)
+    text, count = re.subn(rf'^{variable}=".*"$', f'{variable}="{value}"', text, flags=re.MULTILINE)
     assert count == 1, variable
     return text
 
@@ -395,7 +404,7 @@ def pinned_linux_launcher(folder: Path, machine: str, skip: str | None = None) -
         f"LINUX_{key}": f"dexter_linux-{version}-py3-none-manylinux_2_39_{machine}.whl",
         **{prefix: f"{package}-{version}-py3-none-any.whl" for prefix, package in UNIVERSAL_WHEELS.items()},
     }
-    text, count = RELEASE_URL_LINE.subn(f'RELEASE_URL="file://{folder}"', LAUNCHER.read_text())
+    text, count = RELEASE_URL_LINE.subn(f'RELEASE_URL="file://{folder}"', unpinned_launcher(folder).read_text())
     assert count == 1
     wheels = {}
     for prefix, name in names.items():
@@ -483,14 +492,20 @@ def test_the_windows_launcher_installs_from_pinned_wheels_without_git():
     assert "-ExecutionPolicy" not in text
 
 
+def mac_ref(launcher_text: str) -> str:
+    version = VERSION_LINE.search(launcher_text)["version"]
+    ref = SOURCE_LINE.search(launcher_text)["ref"]
+    return f"v{version}" if ref == "v$DEXTER_VERSION" else ref
+
+
 def test_the_mac_launcher_keeps_its_git_source(tmp_path):
     data_dir = tmp_path / "plugin data"
     bin_dir = fake_tools(tmp_path)
     fake_uv(data_dir, tmp_path)
     assert start(data_dir, bin_dir).returncode == 0
-    version = VERSION_LINE.search(LAUNCHER.read_text())["version"]
     assert started(tmp_path) == [
-        f"tool run --python 3.13 --from git+https://github.com/Steelman-Labs/dexter@v{version}#subdirectory=mcp dexter-mcp"
+        f"tool run --python 3.13 --from git+https://github.com/Steelman-Labs/dexter@{mac_ref(LAUNCHER.read_text())}"
+        "#subdirectory=mcp dexter-mcp"
     ]
 
 
@@ -544,6 +559,9 @@ def test_on_a_mac_with_no_uv_and_no_python_the_launcher_starts_the_mcp(tmp_path)
 def test_on_ubuntu_the_launcher_refuses_while_no_wheel_is_pinned(tmp_path, platform):
     if shutil.which("docker") is None:
         pytest.skip("docker is not installed")
+    unpinned_folder = tmp_path / "unpinned"
+    unpinned_folder.mkdir()
+    (unpinned_folder / "run-dexter-mcp.sh").write_text(unpinned_launcher(tmp_path).read_text())
     result = subprocess.run(
         [
             "docker",
@@ -554,7 +572,7 @@ def test_on_ubuntu_the_launcher_refuses_while_no_wheel_is_pinned(tmp_path, platf
             "--platform",
             platform,
             "-v",
-            f"{LAUNCHER.parent}:/launcher:ro",
+            f"{unpinned_folder}:/launcher:ro",
             "-v",
             f"{PLUGIN_DIR}:/plugin:ro",
             "ubuntu:24.04",
