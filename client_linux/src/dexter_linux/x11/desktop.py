@@ -23,11 +23,17 @@ VANISHED_WINDOW_ERRORS = (error.BadWindow, error.BadDrawable)
 BUTTONS = {"left": 1, "right": 3}
 SCROLL_UP_BUTTON = 4
 SCROLL_DOWN_BUTTON = 5
-KEYMAP_IDLE_S = 0.5
+KEYMAP_IDLE_S = 0.1
 
 
 class KeyUnavailable(Exception):
     pass
+
+
+class MustWait(Exception):
+    def __init__(self, seconds: float) -> None:
+        super().__init__(seconds)
+        self.seconds = seconds
 
 
 @dataclass
@@ -130,36 +136,47 @@ class X11Desktop:
             raise ValueError(f"cannot press {list(keys)!r}: {failure}") from failure
 
     def press_keysyms(self, keysyms: list[int]) -> None:
+        while True:
+            with self.lock:
+                try:
+                    keycodes = [keycode for keysym in keysyms for keycode in self.keycodes_for(keysym)]
+                except MustWait as wait:
+                    pause = wait.seconds
+                else:
+                    self.press_keycodes(keycodes)
+                    return
+            time.sleep(pause)
+
+    def press_keycodes(self, keycodes: list[int]) -> None:
         pressed: list[int] = []
         try:
-            for keysym in keysyms:
-                for keycode in self.keycodes_for(keysym):
-                    self.send(X.KeyPress, keycode)
-                    with self.held_keys_lock:
-                        self.held_keys.append(keycode)
-                    pressed.append(keycode)
+            for keycode in keycodes:
+                self.send(X.KeyPress, keycode)
+                with self.held_keys_lock:
+                    self.held_keys.append(keycode)
+                pressed.append(keycode)
         finally:
             self.release_keys(pressed)
 
     def keycodes_for(self, keysym: int) -> list[int]:
-        with self.lock:
-            keymap = self.read_keymap()
-            binding = keymap.find(keysym)
-            if binding is None:
-                return [self.bind_spare(keymap, keysym)]
-            if binding.keycode in self.rebound:
-                self.rebound[binding.keycode].last_used = time.monotonic()
-            if not binding.shifted:
-                return [binding.keycode]
-            shift = keymap.find(SHIFT_KEYSYM)
-            if shift is None:
-                raise KeyUnavailable(f"the keyboard has no shift key for keysym {keysym:#x}")
-            return [shift.keycode, binding.keycode]
+        keymap = self.read_keymap()
+        binding = keymap.find(keysym)
+        if binding is None:
+            return [self.bind_spare(keymap, keysym)]
+        if binding.keycode in self.rebound:
+            self.rebound[binding.keycode].last_used = time.monotonic()
+        if not binding.shifted:
+            return [binding.keycode]
+        shift = keymap.find(SHIFT_KEYSYM)
+        if shift is None:
+            raise KeyUnavailable(f"the keyboard has no shift key for keysym {keysym:#x}")
+        return [shift.keycode, binding.keycode]
 
     def read_keymap(self) -> KeyMap:
-        info = self.display.display.info
-        first = info.min_keycode
-        return KeyMap(first, self.display.get_keyboard_mapping(first, info.max_keycode - first + 1))
+        with self.lock:
+            info = self.display.display.info
+            first = info.min_keycode
+            return KeyMap(first, self.display.get_keyboard_mapping(first, info.max_keycode - first + 1))
 
     def bind_spare(self, keymap: KeyMap, keysym: int) -> int:
         keycode = keymap.spare_keycode()
@@ -179,7 +196,9 @@ class X11Desktop:
         if not self.rebound:
             raise KeyUnavailable(f"the keyboard has no free keycode for keysym {keysym:#x}")
         keycode = min(self.rebound, key=lambda candidate: self.rebound[candidate].last_used)
-        time.sleep(max(0.0, self.rebound[keycode].last_used + KEYMAP_IDLE_S - time.monotonic()))
+        remaining = self.rebound[keycode].last_used + KEYMAP_IDLE_S - time.monotonic()
+        if remaining > 0:
+            raise MustWait(remaining)
         self.restore(keycode)
         return keycode
 
@@ -201,12 +220,23 @@ class X11Desktop:
                 self.schedule_restore(max(0.0, oldest + KEYMAP_IDLE_S - time.monotonic()))
 
     def restore_all(self) -> None:
-        with self.lock:
-            while self.rebound:
-                self.free_oldest_rebinding(0)
+        while True:
+            with self.lock:
+                if not self.rebound:
+                    if self.restorer is not None:
+                        self.restorer.cancel()
+                        self.restorer = None
+                    return
+                keycode = min(self.rebound, key=lambda candidate: self.rebound[candidate].last_used)
+                remaining = self.rebound[keycode].last_used + KEYMAP_IDLE_S - time.monotonic()
+                if remaining <= 0:
+                    self.restore(keycode)
+                    continue
+            time.sleep(remaining)
 
     def restore(self, keycode: int) -> None:
         original = self.rebound.pop(keycode).original
+        self.display.sync()
         catcher = error.CatchError()
         self.display.change_keyboard_mapping(keycode, [original], onerror=catcher)
         self.display.sync()

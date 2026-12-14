@@ -1,4 +1,6 @@
 import threading
+import time
+from contextlib import contextmanager
 
 import pytest
 import x11_support
@@ -26,7 +28,9 @@ SCROLL_DOWN = 5
 @pytest.fixture
 def desktop():
     require_display()
-    return x11("desktop").X11Desktop()
+    typist = x11("desktop").X11Desktop()
+    yield typist
+    typist.restore_all()
 
 
 def command(x: int, y: int, *, left=False, right=False, scroll=0) -> MouseCommand:
@@ -194,11 +198,32 @@ def test_text_reaches_a_terminal_exactly(desktop, tmp_path, text):
     assert type_into(desktop, display_name, tmp_path / "line", text, focus=focus) == text
 
 
+def novel_text(typist) -> str:
+    free = sum(1 for row in typist.read_keymap().rows if not any(row))
+    return "".join(chr(0x100 + offset) for offset in range(free + 5))
+
+
+@contextmanager
+def keys_bound_before_the_nested_server_starts(text):
+    primer = x11("desktop").X11Desktop()
+    with primer.lock:
+        for index, character in enumerate(text):
+            primer.keycodes_for(x11("keys").character_keysym(character, index))
+        if primer.restorer is not None:
+            primer.restorer.cancel()
+            primer.restorer = None
+    try:
+        yield
+    finally:
+        primer.restore_all()
+
+
 @pytest.mark.parametrize("text", [PLAIN, TYPED])
 def test_text_reaches_a_terminal_in_a_nested_server_exactly(tmp_path, text):
-    with nested_display() as nested:
+    with keys_bound_before_the_nested_server_starts(text), nested_display() as nested:
         outer = require_display()
         xdotool(outer, "windowfocus", xdotool(outer, "search", "--onlyvisible", "--class", "Xephyr").split()[0])
+        wait_until(lambda: xdotool(nested.inner, "getdisplaygeometry"), f"{nested.inner} to accept clients")
 
         def focus(window):
             xdotool(nested.inner, "windowfocus", window)
@@ -207,20 +232,53 @@ def test_text_reaches_a_terminal_in_a_nested_server_exactly(tmp_path, text):
 
 
 def test_a_character_without_a_key_is_typed_and_the_map_is_restored(desktop):
-    before = desktop.read_keymap().rows
-
     desktop.type_text("\u00e9\u20ac", threading.Event())
+    originals = {keycode: rebinding.original for keycode, rebinding in desktop.rebound.items()}
+    assert originals
 
-    wait_until(lambda: desktop.read_keymap().rows == before, "the keyboard map to be restored")
-    assert desktop.rebound == {}
+    wait_until(lambda: desktop.rebound == {}, "the keyboard map to be restored")
+
+    keymap = desktop.read_keymap()
+    assert {keycode: keymap.row(keycode) for keycode in originals} == originals
 
 
 def test_more_new_characters_than_free_keycodes_are_all_typed(desktop, tmp_path):
     display_name = require_display()
-    free = sum(1 for row in desktop.read_keymap().rows if not any(row))
-    text = "".join(chr(0x100 + offset) for offset in range(free + 5))
+    text = novel_text(desktop)
 
     def focus(window):
         xdotool(display_name, "windowfocus", window)
 
     assert type_into(desktop, display_name, tmp_path / "line", text, focus=focus) == text
+
+
+def test_release_all_restores_every_rebinding_before_it_returns(desktop):
+    desktop.type_text("\u00e9\u20ac", threading.Event())
+    originals = {keycode: rebinding.original for keycode, rebinding in desktop.rebound.items()}
+    assert originals
+
+    desktop.release_all()
+
+    assert desktop.rebound == {}
+    assert desktop.restorer is None
+    rows = desktop.read_keymap()
+    assert {keycode: rows.row(keycode) for keycode in originals} == originals
+
+
+def test_other_threads_are_not_blocked_while_restore_all_waits(desktop, monkeypatch):
+    monkeypatch.setattr(x11("desktop"), "KEYMAP_IDLE_S", 1.0)
+    desktop.type_text("\u00e9", threading.Event())
+    assert desktop.rebound
+    restoring = threading.Thread(target=desktop.restore_all)
+    restoring.start()
+    time.sleep(0.1)
+
+    started = time.monotonic()
+    desktop.position()
+    elapsed = time.monotonic() - started
+    waiting = restoring.is_alive() and bool(desktop.rebound)
+    restoring.join()
+
+    assert waiting
+    assert elapsed < 0.2
+    assert desktop.rebound == {}
