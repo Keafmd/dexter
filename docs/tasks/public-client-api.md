@@ -1,6 +1,6 @@
 # Public Python client for Dexter
 
-Status: executing
+Status: validating
 Branch: public-client-api
 Worktree: .worktrees/public-client-api
 Goal: Python apps and plugin users can run gestures and batches with local inference on Mac, Windows and Linux under X11 or Wayland.
@@ -735,7 +735,16 @@ All live runs use the local MLX server on the Mac with the model dexter-1-0.8b. 
 - Added lane `pca/watch`: a mouse watch that dies ends the session with `TakeoverLost`, a `SessionError`. `Platform.watch_mouse` takes `on_failure`. Without it a dead watcher let Dexter play on with no takeover check.
 - Added lane `pca/xtest`: `dexter-linux` drops pynput and drives X11 input through python-xlib XTEST, because pynput pulls evdev, which needs a compiler and kernel headers, and pynput's X11 typing dropped characters in the live run.
 
+- Review: an independent reviewer found no critical issue and five important ones, all fixed on lanes `pca/core-review` and `pca/release-review`. Every public client error is now a `SessionError`. A watch that fails during `start()` makes `connect` raise its reason, with nothing left held. A Wayland call outside `permissions()` raises a `RuntimeError` naming the order. The release workflow refuses to replace an asset and opens a pull request that pins the launchers to the uploaded wheels and the tag commit, through `scripts/pin_release.py`. X11 keymap restores run outside the lock with a sync first, and `KEYMAP_IDLE_S` is 0.1 s, 5 times the lowest value that passed on Xvfb.
+- Final checks on the integration branch: 877 passed and 30 skipped on the Mac, ruff, import contracts and the lock check pass. In Docker, 129 X11 CI tests pass with no compiler and 9 Windows launcher tests pass under PowerShell 7.4. The Mac and X11 live checks pass against dexter-1-0.8b. The Wayland harness passes on GNOME 46.
+- Open concerns: Xephyr ignores keymap changes made after it starts, so a character that needs a spare keycode is lost in a nested X server. The 0.1 s keymap restore is measured on xterm under Xvfb only. On MLX, the first model call after a long idle took 11 s and failed a pointer step with "the model gave no answer for 10 s".
+
 ### Deferred (needs user input)
+
+- Release: cut a release tag and push, so `release.yml` builds and uploads the wheels and opens the pin pull request. The Windows and Linux launchers refuse to start until those pins merge. Needs your approval to push.
+- Windows live checks: run phase 11 on a Windows machine with an NVIDIA card, or push the branch so `windows.yml` runs the real uv install test. Nothing has run on real Windows, including stdio passthrough through `Start-Process` under Windows PowerShell 5.1 and the frozen CUDA server sync.
+- Physical input: take control with a real mouse and a touchpad on Mac, X11 and a native Wayland desktop. The checks so far used a second process, a second X pointer and a second mutter RemoteDesktop session.
+- Stock Ubuntu Desktop capture test from the Verify section: needs the release candidate.
 
 - Wayland typing: `type_text` refuses any character outside printable ASCII, newline and tab, because the portal gives no keyboard layout and mutter drops unknown keysyms without an error. Full layout support needs a keymap source, such as libei through the RemoteDesktop `ConnectToEIS` call, which sends the XKB keymap. Decide whether the release ships with the ASCII limit.
 
