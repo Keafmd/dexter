@@ -49,7 +49,7 @@ Add `--env DEXTER_API_KEY=<key>` when a key is required.
 #### What the launchers need
 
 - macOS: the launcher installs the plugin with `uv` from this repository. Grant Screen Recording and Accessibility when macOS asks.
-- Windows: nothing beyond PowerShell. The launcher downloads a pinned `uv`, Python 3.13 and the release wheels into the plugin data folder and checks each download against its sha256.
+- Windows: Windows x64 and nothing beyond PowerShell. Windows on ARM is not supported, because the screen capture package has no ARM64 build. The launcher downloads a pinned `uv`, Python 3.13 and the release wheels into the plugin data folder and checks each download against its sha256.
 - Linux: `curl` or `wget`, `sha256sum` and `tar`. The launcher downloads the same pinned files as on Windows. No compiler or `git` is needed. The Linux wheels need glibc 2.39 or newer, such as Ubuntu 24.04, on x86_64 or aarch64.
 
 #### Linux desktops

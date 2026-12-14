@@ -21,7 +21,6 @@ $WheelSha256 = [ordered]@{
 }
 $UvBuilds = @{
     'AMD64' = @{ Target = 'x86_64-pc-windows-msvc'; Sha256 = 'b656d0fee47bfac6d2656743c74131b248aaadcfa7359fa0b0c05b07d8ed576a' }
-    'ARM64' = @{ Target = 'aarch64-pc-windows-msvc'; Sha256 = 'c01879cbb34ff21add63abe9a3ff44ce164eebf630b559b9a0fc3776604a86b9' }
 }
 
 $LogDir = Join-Path $DataDir 'logs'
@@ -55,7 +54,7 @@ function Open-Playground {
 function Install-Uv([string]$Uv) {
     $architecture = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
     $build = $UvBuilds[$architecture]
-    if (-not $build) { throw "Dexter-1 runs on Windows x64 or ARM64, and this machine is $architecture" }
+    if (-not $build) { throw "Dexter-1 runs on Windows x64 only, because its screen capture package has no ARM64 build, and this machine is $architecture" }
     Write-Log "downloading uv $UvVersion into $(Split-Path -Parent $Uv), once"
     $work = Join-Path $DataDir ('uv-download-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $work | Out-Null

@@ -402,3 +402,26 @@ def test_the_real_uv_starts_dexter_mcp_from_the_built_wheels(tmp_path, powershel
         assert len(release.requests) == len(PACKAGES)
         assert anyio.run(tools_from, command, env) == TOOLS
         assert len(release.requests) == len(PACKAGES)
+
+
+def test_a_windows_arm64_machine_is_refused_by_name_before_any_download(setup):
+    launcher = patched_launcher(setup.tmp_path, setup.release.url, setup.wheels)
+    env = {
+        **os.environ,
+        "HOME": str(setup.data_dir.parent),
+        "POWERSHELL_TELEMETRY_OPTOUT": "1",
+        "PROCESSOR_ARCHITECTURE": "ARM64",
+    }
+    env.pop("PROCESSOR_ARCHITEW6432", None)
+    done = subprocess.run(
+        powershell_command(setup.powershell, launcher, setup.data_dir, setup.plugin_dir),
+        capture_output=True,
+        check=False,
+        env=env,
+        timeout=REAL_START_WITHIN_S,
+    )
+    assert done.returncode == 1
+    assert "runs on Windows x64 only" in text_of(done.stderr)
+    assert "this machine is ARM64" in text_of(done.stderr)
+    assert not list(setup.data_dir.glob("uv-*"))
+    assert downloads(setup.data_dir) == []
