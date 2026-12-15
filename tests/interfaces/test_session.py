@@ -21,7 +21,7 @@ from tests.interfaces.protocol_fakes import (
 )
 from vla_client import session as connection
 from vla_client.config import KEY_REFUSED_PREFIX
-from vla_client.screen import CaptureLost, CaptureRestart, ScreenPoint
+from vla_client.screen import CaptureLost, CaptureRestart, PixelFrameSource, ScreenPoint
 from vla_client.session import (
     ActionFailed,
     ApiError,
@@ -30,6 +30,8 @@ from vla_client.session import (
     KeyRefused,
     LinkLoss,
     ModelInfo,
+    ModelState,
+    NoServer,
     Phase,
     Play,
     PointerHow,
@@ -44,6 +46,7 @@ from vla_protocol import (
     CombineRuleName,
     ImageSchedule,
     ObsMessage,
+    Platform,
     StepStatus,
 )
 
@@ -87,10 +90,10 @@ def _models(api):
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.headers["Authorization"] == "Bearer the-key"
         assert request.url.path == "/api/vla/models"
-        body = {"items": [{"name": "dexter", "default": True, "sessions_at_once": 2}], "total": 1}
-        return httpx.Response(200, json=body)
+        item = {"name": "dexter", "default": True, "sessions_at_once": 2, "state": "starting", "ready_in_s": 40}
+        return httpx.Response(200, json={"items": [item], "total": 1})
 
-    assert api(handler).models() == [ModelInfo("dexter", True, 2)]
+    assert api(handler).models() == [ModelInfo("dexter", True, 2, ModelState.STARTING, 40)]
 
 
 def _open(api, model, body):
@@ -286,6 +289,20 @@ def require_local_input(session, stream, desktop) -> None:
         session.play_pointer("click", None, 5.0, threading.Event())
     session.type_text("still here", threading.Event())
     assert desktop.typed[-1] == "still here"
+
+
+def test_no_server_keeps_local_input_at_once():
+    stream, desktop = FakeStream(), FakeDesktop()
+    session = connection.ThinSession(
+        NoServer(), desktop, PixelFrameSource(stream), Platform.MACOS, "0.1.0", LinkLoss.KEEP_LOCAL
+    )
+    session.open()
+    try:
+        assert wait_until(lambda: session.state().phase is Phase.LOCAL)
+        assert session.state().detail == "the pointer model is unavailable: no Dexter server is set"
+        require_local_input(session, stream, desktop)
+    finally:
+        session.close()
 
 
 def test_a_failed_open_keeps_local_input_when_asked(session_on):

@@ -211,11 +211,19 @@ class KeyRefused(ApiError):
     pass
 
 
+class ModelState(str, Enum):
+    READY = "ready"
+    STARTING = "starting"
+    COLD = "cold"
+
+
 @dataclass(frozen=True)
 class ModelInfo:
     name: str
     default: bool
     sessions_at_once: int
+    state: ModelState
+    ready_in_s: int | None
 
 
 @dataclass(frozen=True)
@@ -277,8 +285,17 @@ class HostedApi:
     def models(self) -> list[ModelInfo]:
         answer = self.call("GET", "/api/vla/models")
         try:
-            return [ModelInfo(item["name"], item["default"], item["sessions_at_once"]) for item in answer["items"]]
-        except (KeyError, TypeError) as error:
+            return [
+                ModelInfo(
+                    item["name"],
+                    item["default"],
+                    item["sessions_at_once"],
+                    ModelState(item["state"]),
+                    item["ready_in_s"],
+                )
+                for item in answer["items"]
+            ]
+        except (KeyError, TypeError, ValueError) as error:
             raise ApiError(f"the API answered an unknown model list: {error!r}") from error
 
     def open_session(self, model: str | None) -> OpenedSession:
@@ -977,6 +994,17 @@ class FixedEndpoint:
 
     def endpoint(self) -> Address:
         return self.address
+
+    def close(self) -> None:
+        return None
+
+
+class NoServer:
+    def open(self, cancelled: threading.Event, news: News) -> str | None:
+        raise EndpointUnavailable("no Dexter server is set")
+
+    def endpoint(self) -> Address:
+        raise EndpointUnavailable("no Dexter server is set")
 
     def close(self) -> None:
         return None

@@ -51,6 +51,7 @@ from vla_client.session import (
     FixedEndpoint,
     HostedApi,
     LinkLoss,
+    NoServer,
     Phase,
     PointerEnd,
     PointerHow,
@@ -871,6 +872,23 @@ def test_a_holder_close_finishes_before_a_concurrent_ensure_opens_again(
     assert reopened[0][1] is True
     assert len(thin_factory.made) == 2
     holder.close()
+
+
+def test_no_server_needs_the_local_link_loss_and_builds_a_session_with_no_endpoint(fake_adapter, thin_factory):
+    with pytest.raises(ValueError, match="KEEP_LOCAL"):
+        open_session(fake_adapter, None)
+    assert thin_factory.made == []
+    session = open_session(fake_adapter, None, link_loss=LinkLoss.KEEP_LOCAL)
+    assert thin_factory.calls[0][1] is None
+    assert thin_factory.calls[0][4] is None
+    session.close()
+
+
+def test_the_production_factory_gives_no_endpoint_for_no_server(fake_adapter):
+    thin = session_module.make_thin_session(
+        fake_adapter, None, fake_adapter.fake_desktop, object(), None, LinkLoss.KEEP_LOCAL
+    )
+    assert isinstance(thin.endpoint, NoServer)
 
 
 def test_the_production_factory_builds_a_thin_session_for_the_adapter_and_address(fake_adapter, local_address):

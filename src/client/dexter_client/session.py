@@ -53,6 +53,7 @@ from vla_client.session import (
     EndRule,
     HostedApi,
     LinkLoss,
+    NoServer,
     Phase,
     PointerEnd,
     Refused,
@@ -90,13 +91,14 @@ def package_version() -> str:
 
 def make_thin_session(
     adapter: Adapter,
-    address: ServerAddress,
+    address: ServerAddress | None,
     desktop: Desktop,
     frames: FrameSource,
     api: HostedApi | None,
     link_loss: LinkLoss,
 ) -> Session:
-    return ThinSession(address.endpoint(api), desktop, frames, adapter.name, package_version(), link_loss)
+    endpoint = NoServer() if address is None else address.endpoint(api)
+    return ThinSession(endpoint, desktop, frames, adapter.name, package_version(), link_loss)
 
 
 @dataclass(frozen=True)
@@ -161,7 +163,7 @@ class DexterSession:
         self.last_user_mouse = 0.0
 
     def start(
-        self, address: ServerAddress, prompt: Callable[[Permission], bool] | None, link_loss: LinkLoss
+        self, address: ServerAddress | None, prompt: Callable[[Permission], bool] | None, link_loss: LinkLoss
     ) -> None:
         lock = self.adapter.screen_lock()
         lock.acquire()
@@ -176,7 +178,8 @@ class DexterSession:
         self.resources.add("held input", self.release_input)
         self.watch = self.adapter.watch_mouse(self.user_mouse, self.watch_failed)
         self.require_not_ending()
-        api = None if not address.hosted else KeyWatchingApi(address.url, address.key, self.note_refusal)
+        hosted = address is not None and address.hosted
+        api = KeyWatchingApi(address.url, address.key, self.note_refusal) if hosted else None
         self.thin = make_thin_session(self.adapter, address, self.desktop, self.adapter.capture(), api, link_loss)
         self.thin.open()
         self.require_not_ending()
@@ -411,12 +414,14 @@ def single_value(result: BatchResult) -> object:
 
 def open_session(
     adapter: Adapter,
-    address: ServerAddress,
+    address: ServerAddress | None,
     *,
     prompt: Callable[[Permission], bool] | None = None,
     takeover_s: float = DEFAULT_TAKEOVER_S,
     link_loss: LinkLoss = LinkLoss.END_SESSION,
 ) -> DexterSession:
+    if address is None and link_loss is LinkLoss.END_SESSION:
+        raise ValueError("a session with no server ends at once, so it needs LinkLoss.KEEP_LOCAL")
     session = DexterSession(adapter, takeover_s)
     try:
         session.start(address, prompt, link_loss)
