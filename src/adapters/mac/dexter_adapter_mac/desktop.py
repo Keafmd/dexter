@@ -1,6 +1,9 @@
+import logging
 import threading
+import time
 from collections.abc import Iterator, Sequence
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 
 import mss
 import Quartz
@@ -14,6 +17,15 @@ from vla_client.screen import ButtonName, MouseCommand, ScreenPoint, WindowInfo,
 from vla_protocol import Rect
 
 PynputKey = keyboard.Key | keyboard.KeyCode
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class LeftPress:
+    started_s: float
+    at: ScreenPoint
+    drag_events: int = 0
 
 US_KEYS = {
     "a": 0x00,
@@ -109,6 +121,7 @@ class MacDesktop:
         self.held_keys_lock = threading.Lock()
         self.left_down = False
         self.right_down = False
+        self.left_press: LeftPress | None = None
         self.last_commanded_point: ScreenPoint | None = None
 
     def display_rects(self) -> tuple[Rect, ...]:
@@ -170,13 +183,35 @@ class MacDesktop:
         down_event, up_event, number = BUTTON_EVENTS[button]
         self.post_mouse(down_event if down else up_event, self.commanded_point(), number, click_state)
         if button == "left":
+            self.trace_left_edge(down=down)
             self.left_down = down
         else:
             self.right_down = down
 
+    def trace_left_edge(self, *, down: bool) -> None:
+        point = self.commanded_point()
+        if down:
+            self.left_press = LeftPress(time.monotonic(), point)
+            return
+        press = self.left_press
+        if press is None:
+            return
+        self.left_press = None
+        logger.info(
+            "left press held %.0f ms, press at (%d, %d), release at (%d, %d), %d drag events",
+            (time.monotonic() - press.started_s) * 1000,
+            press.at.x,
+            press.at.y,
+            point.x,
+            point.y,
+            press.drag_events,
+        )
+
     def move_pointer(self, point: ScreenPoint) -> None:
         self.last_commanded_point = point
         if self.left_down:
+            if self.left_press is not None:
+                self.left_press.drag_events += 1
             self.post_mouse(Quartz.kCGEventLeftMouseDragged, point, Quartz.kCGMouseButtonLeft)
         elif self.right_down:
             self.post_mouse(Quartz.kCGEventRightMouseDragged, point, Quartz.kCGMouseButtonRight)
