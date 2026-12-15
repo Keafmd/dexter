@@ -1,0 +1,111 @@
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
+from vla_client.session import KeyRefused as ServerKeyRefused
+from vla_client.session import SessionState
+
+if TYPE_CHECKING:
+    from dexter_client.adapter import Holder
+    from dexter_client.permissions import Permission
+
+__all__ = [
+    "BatchEnded",
+    "Cancelled",
+    "KeyRefused",
+    "NotReady",
+    "PermissionMissing",
+    "ScreenBusy",
+    "SessionBusy",
+    "SessionEnded",
+    "SessionError",
+    "StaleFrame",
+    "TakeoverLost",
+    "UserTookControl",
+]
+
+
+class SessionError(Exception):
+    pass
+
+
+class KeyRefused(ServerKeyRefused, SessionError):
+    pass
+
+
+def key_refused(error: ServerKeyRefused) -> KeyRefused:
+    if isinstance(error, KeyRefused):
+        return error
+    return KeyRefused(str(error), error.status_code)
+
+
+class ScreenBusy(SessionError):
+
+    def __init__(self, holder: "Holder | None") -> None:
+        self.holder = holder
+        if holder is None:
+            super().__init__("Another VLA session holds the screen. Its holder did not write its process id yet.")
+        else:
+            super().__init__(
+                f"Another VLA session holds the screen: process {holder.pid}, started {holder.started_at}. "
+                "Close that session first."
+            )
+
+
+class PermissionMissing(SessionError):
+
+    def __init__(self, missing: "Sequence[Permission]", recovery: str) -> None:
+        if not missing:
+            raise ValueError("PermissionMissing needs at least one missing permission")
+        self.missing = tuple(missing)
+        self.recovery = recovery
+        names = " and ".join(permission.value for permission in self.missing)
+        super().__init__(f"{names} {'is' if len(self.missing) == 1 else 'are'} missing. {recovery}")
+
+
+class SessionBusy(SessionError):
+
+    def __init__(self, detail: str = "a batch is running or held") -> None:
+        super().__init__(f"The session is busy: {detail}. Wait for the batch, edit it or stop it first.")
+
+
+class BatchEnded(SessionError):
+
+    def __init__(self) -> None:
+        super().__init__("The batch has ended. Submit a new batch.")
+
+
+class Cancelled(SessionError):
+
+    def __init__(self) -> None:
+        super().__init__("The action was stopped before it ran.")
+
+
+class StaleFrame(SessionError):
+
+    def __init__(self) -> None:
+        super().__init__("This frame is from an earlier session. Ask the current session for a new frame.")
+
+
+class NotReady(SessionError):
+
+    def __init__(self, state: SessionState, waited_s: float) -> None:
+        self.state = state
+        super().__init__(f"The session was not ready within {waited_s:g} s: {state.shown()}")
+
+
+class SessionEnded(SessionError):
+
+    def __init__(self, state: SessionState) -> None:
+        self.state = state
+        super().__init__(f"The session ended: {state.shown()}")
+
+
+class UserTookControl(SessionEnded):
+    pass
+
+
+class TakeoverLost(SessionError):
+
+    def __init__(self, cause: Exception) -> None:
+        self.cause = cause
+        super().__init__(f"Dexter can no longer see the user's mouse, so it stopped: {cause}")

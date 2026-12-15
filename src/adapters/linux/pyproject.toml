@@ -1,0 +1,28 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "dexter-adapter-linux"
+version = "0.1.0"
+description = "The Dexter-1 adapter for Linux under X11 and Wayland"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = [
+    "dexter-client",
+    "dexter-interfaces",
+    "python-xlib>=0.33,<1; sys_platform == 'linux'",
+    "mss>=10.2,<11; sys_platform == 'linux'",
+    "jeepney>=0.9,<1; sys_platform == 'linux'",
+]
+
+[tool.uv.sources]
+dexter-client = { workspace = true }
+dexter-interfaces = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["dexter_adapter_linux"]
+
+[tool.hatch.build.targets.wheel.hooks.custom]
+path = "hatch_build.py"
+enable-by-default = false
