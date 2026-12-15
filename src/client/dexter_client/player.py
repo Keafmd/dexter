@@ -333,7 +333,7 @@ class Player:
     def active_locked(self) -> bool:
         if self.playing is not None:
             return True
-        return bool(self.queue) and self.held is None and self.seen.phase is Phase.READY
+        return bool(self.queue) and self.held is None and can_begin(self.queue[0], self.seen)
 
     def active_now(self) -> ActiveStep | None:
         if self.playing is None:
