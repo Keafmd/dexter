@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tarfile
 import threading
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import httpx
 import pytest
@@ -21,6 +21,7 @@ from dexter_setup.install import (
     format_size,
     frozen_server_command,
     probe_script,
+    run_command,
     uv_from_environment,
 )
 from dexter_setup.linux import LinuxHooks
@@ -183,6 +184,41 @@ def test_the_environment_size_counts_the_wheels_this_computer_installs():
     assert environment_bytes(LOCK.encode(), "Windows", "AMD64") == WINDOWS_BYTES
     assert environment_bytes(LOCK.encode(), "Linux", "x86_64") == LINUX_BYTES
     assert environment_bytes(LOCK.encode(), "Linux", "aarch64") == LINUX_AARCH64_BYTES
+
+
+def test_windows_plan_counts_missing_cuda_sizes_from_the_server_lock(tmp_path, monkeypatch):
+    lock = (Path(__file__).resolve().parents[2] / "src/server/uv.lock").read_bytes()
+    sizes = {"torch": 2_867_408_009, "torchvision": 9_651_102}
+    seen = []
+
+    def head(url, **kwargs):
+        request = httpx.Request("HEAD", url)
+        name = request.url.path.split("/")[-1].split("-")[0]
+        assert request.url.path.endswith("-cp313-cp313-win_amd64.whl")
+        seen.append(name)
+        return httpx.Response(200, headers={"Content-Length": str(sizes[name])}, request=request)
+
+    monkeypatch.setattr(httpx, "head", head)
+    remote = FakeRemote()
+    monkeypatch.setattr(remote, "lock", lambda version: lock)
+    installer = Installer(CudaHooks(), Layout(tmp_path), "uv", remote, "0.1.0", system="Windows", machine="AMD64")
+    plan = installer.plan()
+    assert sorted(seen) == sorted(sizes)
+    assert plan.download_bytes >= sum(sizes.values()) + MODEL_BYTES + SOURCE_BYTES
+    assert plan.required_bytes >= 2 * sum(sizes.values())
+
+
+@pytest.mark.parametrize("length", [None, "bad", "-1"])
+def test_missing_size_never_silently_counts_as_zero(monkeypatch, length):
+    def head(url, **kwargs):
+        headers = {} if length is None else {"Content-Length": length}
+        return httpx.Response(200, headers=headers, request=httpx.Request("HEAD", url))
+
+    monkeypatch.setattr(httpx, "head", head)
+    lock = LOCK.replace(", size = 3000", "").encode()
+    assert environment_bytes(lock, "Linux", "x86_64") == LINUX_BYTES
+    with pytest.raises(LocalServerError, match="size"):
+        environment_bytes(lock, "Windows", "AMD64")
 
 
 def test_an_unsupported_system_has_no_environment_size():
@@ -360,6 +396,12 @@ def test_a_local_choice_installs(tmp_path, uv):
     assert installed.version == "1.0.0"
 
 
+def test_windows_env_file_uses_forward_slashes_for_uv():
+    root = PureWindowsPath("C:/Local Data/Dexter/server")
+    command = run_command("uv", root / "0.1.0/server", root / "server.env", "python")
+    assert command[command.index("--env-file") + 1] == "C:/Local Data/Dexter/server/server.env"
+
+
 def test_the_server_command_runs_the_installed_environment_on_loopback(tmp_path, uv):
     installer = make_installer(tmp_path, uv)
     installed = installer.install(lambda _text: None, threading.Event())
@@ -368,7 +410,7 @@ def test_the_server_command_runs_the_installed_environment_on_loopback(tmp_path,
     assert "--frozen" in command
     assert "--no-sync" in command
     assert command[command.index("--project") + 1] == str(installed.server_dir)
-    assert command[command.index("--env-file") + 1] == str(installer.layout.env_file)
+    assert command[command.index("--env-file") + 1] == installer.layout.env_file.as_posix()
     assert command[command.index("--host") + 1] == "127.0.0.1"
     assert command[-2:] == ["--device", "cuda:0"]
     assert "git+" not in " ".join(command)

@@ -481,6 +481,49 @@ def test_this_mac_is_saved_and_the_first_act_starts_the_local_server(rig, tmp_pa
     assert "Install the server on this computer: download 6.0 GB" in user.messages[0]
 
 
+def test_retry_during_local_start_does_not_start_a_second_install(rig, tmp_path):
+    async def run():
+        started = anyio.Event()
+        release = anyio.Event()
+
+        class SlowLocalServer(FakeLocalServer):
+            def ensure_running(self, within_s, on_wait):
+                super().ensure_running(within_s, on_wait)
+                if len(self.ensured) == 1:
+                    anyio.from_thread.run_sync(started.set)
+                    anyio.from_thread.run(release.wait)
+
+        local = SlowLocalServer()
+        built = Built(
+            rig,
+            tmp_path,
+            Servers({}),
+            HostedApi(),
+            address=ServerAddress(DEFAULT_OWN_URL, None),
+            local=local,
+            runs_here=True,
+        )
+        async with create_connected_server_and_client_session(build_server(built.app)) as client:
+
+            async def first_call():
+                result = await client.call_tool("act", {"wait_s": 0})
+                assert not result.isError
+
+            async with anyio.create_task_group() as tasks:
+                tasks.start_soon(first_call)
+                try:
+                    with anyio.fail_after(5):
+                        await started.wait()
+                        retry = await client.call_tool("act", {"wait_s": 0})
+                finally:
+                    release.set()
+            assert local.ensured == [LOCAL_START_S]
+            assert retry.isError
+            assert "already starting" in text_of(retry.content)
+
+    anyio.run(run)
+
+
 def test_a_remote_setup_never_builds_a_local_server(rig, tmp_path, memory_keyring):
     local = FakeLocalServer()
     built = Built(rig, tmp_path, Servers({(OTHER_URL, None): FOUND}), HostedApi(), local=local)
