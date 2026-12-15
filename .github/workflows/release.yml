@@ -1,0 +1,103 @@
+name: Release
+
+on:
+  pull_request:
+    paths:
+      - src/adapters/linux/**
+      - tests/adapters/linux/**
+      - .github/workflows/release.yml
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  capture-child:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential pkg-config libpipewire-0.3-dev
+      - run: uv run --no-project --with pytest --with build --with hatchling pytest -v tests/adapters/linux/native
+      - run: DEXTER_BUILD_CAPTURE_CHILD=1 HATCH_BUILD_HOOKS_ENABLE=1 uv build --wheel --package dexter-adapter-linux --out-dir dist
+      - run: ls dist/*-py3-none-manylinux_*_x86_64.whl
+
+  wheel:
+    if: github.ref_type == 'tag'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            machine: x86_64
+          - runner: ubuntu-24.04-arm
+            machine: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential pkg-config libpipewire-0.3-dev
+      - run: uv run --no-project --with pytest --with build --with hatchling pytest -v tests/adapters/linux/native
+      - run: DEXTER_BUILD_CAPTURE_CHILD=1 HATCH_BUILD_HOOKS_ENABLE=1 uv build --wheel --package dexter-adapter-linux --out-dir dist
+      - run: ls dist/dexter_adapter_linux-${GITHUB_REF_NAME#v}-py3-none-manylinux_*_${{ matrix.machine }}.whl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.machine }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  pure-wheels:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: |
+          for package in dexter-interfaces dexter-client dexter-adapter-mac dexter-adapter-windows dexter-setup dexter-mcp; do
+            uv build --wheel --package "$package" --out-dir dist
+          done
+      - run: ls dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-pure
+          path: dist/*.whl
+          if-no-files-found: error
+
+  publish:
+    needs: [wheel, pure-wheels]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheel-*
+          path: dist
+          merge-multiple: true
+      - run: ls dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release view "$GITHUB_REF_NAME" || gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          existing=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')
+          for wheel in dist/*.whl; do
+            if printf '%s\n' "$existing" | grep -Fxq "$(basename "$wheel")"; then
+              echo "the release $GITHUB_REF_NAME already holds $(basename "$wheel"), a released wheel is never replaced" >&2
+              exit 1
+            fi
+          done
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/*.whl
+
