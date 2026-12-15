@@ -292,6 +292,14 @@ def test_the_mlx_runner_serves_the_torch_runner_config(mlx_runner, tiny_runner):
 
 @pytest.mark.slow
 @MAC
+def test_the_mlx_runner_keeps_no_freed_buffers_after_a_fire(mlx_runner):
+    mx = pytest.importorskip("mlx.core")
+    asyncio.run(mlx_runner.fire(make_fire(0)))
+    assert mx.get_cache_memory() == 0
+
+
+@pytest.mark.slow
+@MAC
 def test_a_layout_that_is_not_plain_causal_is_refused(mlx_runner, monkeypatch):
     from dexter_server import mlx_runner as mlx_runner_module  # noqa: PLC0415
 

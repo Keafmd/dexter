@@ -458,6 +458,21 @@ def test_the_end_rule_decides_when_the_play_stops(rig, rule, status, last_open, 
         assert play.finished().how is how
 
 
+@pytest.mark.parametrize(("status", "requested"), [(StepStatus.NONE, [0, 5]), (StepStatus.COMPLETE, [0])])
+def test_a_play_asks_for_no_model_call_once_a_status_ends_it(rig, status, requested):
+    rows = [(0.2, 0.2, 1.0, 0, 0)] + [(0.2, 0.2, 0.0, 0, 0)] * 5
+    with rig() as play:
+        started = play.start(end_rule=EndRule.STATUS)
+        play.frame(0)
+        play.arrive(rows, read=0, status=status)
+        play.frames(*range(1, 6))
+        play.settle()
+        sent = [message.frame_id for message in play.conn.received if isinstance(message, ObsMessage) and message.request]
+        assert sent == requested
+        assert not started.ended
+        started.close(PointerHow.STOPPED)
+
+
 def test_a_capture_that_raises_ends_the_play_and_releases_the_inputs(rig, monkeypatch):
     with rig(parked=False) as play:
         released = play.desktop.released

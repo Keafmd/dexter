@@ -475,6 +475,7 @@ class StepPlayer:
         self.released = False
         self.input_sent = False
         self.commanded: ScreenPoint | None = None
+        self.ending = False
 
     def take_step(self, message: ActionsMessage, frame: int) -> Step:
         start = max([frame, *(step.end for step in self.steps)])
@@ -540,7 +541,12 @@ class StepPlayer:
         self.last_request_frame = self.request_before
         self.awaiting_step = False
 
+    def end_requests(self) -> None:
+        self.ending = True
+
     def request_due(self, frame: int) -> bool:
+        if self.ending:
+            return False
         if self.last_request_frame is None:
             return True
         return (
@@ -1292,6 +1298,7 @@ class Play:
         if how is not None:
             self.ending = how
             self.ending_frame = step.end
+            self.player.end_requests()
 
     def capture(self, frame: int, captured_at: float) -> None:
         sample = self.player.observe(frame, self.desktop.position())

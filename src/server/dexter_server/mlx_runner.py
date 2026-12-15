@@ -42,6 +42,7 @@ from dexter_model.prefix import (
 from dexter_server.config import (
     HEAD_MODULES,
     HEAD_PREFIX,
+    MLX_CACHE_LIMIT_BYTES,
     PRETRAINED_DIR,
     SEGMENTS,
     WEIGHTS_FILE,
@@ -119,6 +120,7 @@ class MlxRunner(Runner):
             pretrained = checkpoint_dir / PRETRAINED_DIR
             config = GuiVLAConfig.from_pretrained(pretrained)
             require_dexter_config(config)
+            mx.set_cache_limit(MLX_CACHE_LIMIT_BYTES)
             preparation = load_row_preparation(checkpoint_dir)
             vlm = AutoConfig.from_pretrained(config.vlm_model_name)
             action_stats = load_checkpoint_stats(pretrained)["action"]
