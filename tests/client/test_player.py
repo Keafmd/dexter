@@ -479,23 +479,23 @@ def test_the_player_counts_a_batch_as_active_while_a_step_plays_or_steps_wait_to
     assert made.active() is False
 
 
-def test_a_queue_that_waits_for_the_opening_is_not_active(thin, player):
+def test_a_pointer_that_waits_for_the_opening_is_not_active(thin, player):
     made, _ = player
-    made.submit([Type("a")])
+    made.submit([Pointer("Click Save", 1), Type("a")])
     assert made.active() is False
     made.halt(SessionEnded(SessionState(Phase.CLOSED)))
 
 
 def test_the_queue_can_be_edited_while_the_session_opens(thin, player):
     made, _ = player
-    batch = made.submit([Type("a"), Type("b")])
-    result = batch.edit(Change(set=(Type("B", id="s2"),), remove=("s1",)))
-    assert [step.id for step in result.queue] == ["s2"]
+    batch = made.submit([Pointer("Click Save", 1), Type("a"), Type("b")])
+    result = batch.edit(Change(set=(Type("B", id="s3"),), remove=("s2",)))
+    assert [step.id for step in result.queue] == ["s1", "s3"]
     assert typed(thin) == []
     thin.ready()
     final = waited(batch)
     assert typed(thin) == ["type:B"]
-    assert [r.id for r in final.results] == ["s2"]
+    assert [r.id for r in final.results] == ["s1", "s3"]
 
 
 def test_a_gap_between_two_steps_counts_as_active_for_takeover(thin, desktop):
