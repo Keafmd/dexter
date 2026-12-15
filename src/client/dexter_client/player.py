@@ -35,6 +35,12 @@ ErrorFor = Callable[[SessionState], Exception]
 EndedHandler = Callable[[Exception], None]
 
 
+def can_begin(step: Step, state: SessionState) -> bool:
+    if state.phase in (Phase.READY, Phase.LOCAL):
+        return True
+    return not isinstance(step.action, Pointer)
+
+
 def require_wait(wait_s: float) -> None:
     if not 0 <= wait_s <= MAX_WAIT_S:
         raise ValueError(f"wait_s must be between 0 and {MAX_WAIT_S:g}")
@@ -367,8 +373,7 @@ class Player:
                 if self.ended_pending is not None:
                     error, self.ended_pending = self.ended_pending, None
                     return error
-                ready = self.seen.phase is Phase.READY
-                if self.queue and self.held is None and self.halt_error is None and ready:
+                if self.queue and self.held is None and self.halt_error is None and can_begin(self.queue[0], self.seen):
                     return self.begin(self.queue.pop(0))
                 self.cond.wait(PLAYER_POLL_S)
         return None

@@ -1,4 +1,5 @@
 import threading
+import time
 
 import pytest
 
@@ -32,7 +33,7 @@ from tests.client.fake_desktop import FakeDesktop
 from tests.client.fake_helpers import wait_until
 from tests.client.fake_thin import FakeThin
 from vla_client.screen import CaptureRestart, ScreenPoint
-from vla_client.session import EndRule, Phase, PointerHow, SessionState
+from vla_client.session import EndRule, Phase, PointerHow, Refused, SessionState
 
 
 @pytest.fixture
@@ -66,10 +67,13 @@ def typed(thin: FakeThin) -> list[str]:
     return [call for call in thin.calls if call.startswith("type:")]
 
 
-def test_actions_play_in_order_once_the_session_is_ready(thin, player):
+def test_local_steps_play_before_ready_and_a_pointer_waits_for_ready(thin, player):
     made, _ = player
     batch = made.submit([Type("a"), Pointer("Click Save", 1), Type("b")])
-    assert typed(thin) == []
+    assert wait_until(lambda: typed(thin) == ["type:a"])
+    time.sleep(0.2)
+    assert typed(thin) == ["type:a"]
+    assert not [call for call in thin.calls if call.startswith("pointer:")]
     thin.ready()
     result = waited(batch)
     assert result.status is BatchStatus.COMPLETE
@@ -292,6 +296,17 @@ def test_every_waiting_caller_gets_the_result_when_execution_ends(thin, player):
         thread.join(5)
     assert len(answers) == 4
     assert {answer.status for answer in answers} == {BatchStatus.ENDED}
+
+
+def test_a_pointer_in_the_local_phase_fails_and_holds_the_batch(thin, player):
+    made, _ = player
+    thin.set_state(SessionState(Phase.LOCAL, "the pointer model is unavailable: no worker"))
+    batch = made.submit([Pointer("Click Save", 1), Type("a")])
+    assert wait_until(lambda: batch.progress().status is BatchStatus.HELD)
+    held = batch.progress().held
+    assert held.id == "s1"
+    assert isinstance(held.error, Refused)
+    assert typed(thin) == []
 
 
 def test_a_session_that_ends_before_ready_reports_the_steps_that_never_ran(thin, player):
