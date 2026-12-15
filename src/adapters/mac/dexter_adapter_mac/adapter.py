@@ -17,14 +17,15 @@ from vla_protocol import Platform
 class MacAdapter:
     name = Platform.MACOS
 
-    def __init__(self) -> None:
+    def __init__(self, hidden_app_pid: int | None = None) -> None:
         self.mac_desktop = MacDesktop()
+        self.hidden_app_pid = hidden_app_pid
 
     def desktop(self) -> Desktop:
         return self.mac_desktop
 
     def capture(self) -> FrameSource:
-        return SckFrameSource()
+        return SckFrameSource(hidden_app_pid=self.hidden_app_pid)
 
     def watch_mouse(self, callback: UserMouseHandler, on_failure: WatchFailureHandler) -> MouseWatch:
         watch = MacUserMouse(callback, on_failure)

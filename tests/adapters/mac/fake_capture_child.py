@@ -14,6 +14,7 @@ SCREEN_SHAPE = (6, 8, 4)
 MODE_VARIABLE = "FAKE_CAPTURE_MODE"
 STARTS_FILE_VARIABLE = "FAKE_CAPTURE_STARTS_FILE"
 FAILING_STARTS_VARIABLE = "FAKE_CAPTURE_FAILING_STARTS"
+HIDDEN_PIDS_FILE_VARIABLE = "FAKE_CAPTURE_HIDDEN_PIDS_FILE"
 
 
 class FakeMode(Enum):
@@ -35,20 +36,27 @@ def count_start() -> int:
     return number
 
 
+def note_hidden_app_pid(hidden_app_pid: int | None) -> None:
+    with Path(os.environ[HIDDEN_PIDS_FILE_VARIABLE]).open("a") as notes:
+        notes.write(f"{hidden_app_pid}\n")
+
+
 def failing_starts() -> set[int]:
     listed = os.environ.get(FAILING_STARTS_VARIABLE, "")
     return {int(number) for number in listed.split(",") if number}
 
 
 class FakeStream(ScreenStream):
-    def __init__(self, mode: FakeMode, fps: float) -> None:
+    def __init__(self, mode: FakeMode, fps: float, hidden_app_pid: int | None) -> None:
         self.mode = mode
         self.fps = fps
+        self.hidden_app_pid = hidden_app_pid
         self.slot: FrameSlot | None = None
         self.reads = 0
 
     def start(self, display: Rect) -> None:
         number = count_start()
+        note_hidden_app_pid(self.hidden_app_pid)
         if number in failing_starts():
             raise TimeoutError(f"screen stream delivered no frame within 2 s at start {number}")
         if self.mode is FakeMode.RECORDING_OFF_AFTER_FIRST_START and number > 1:
@@ -85,7 +93,7 @@ def main() -> None:
     if mode is FakeMode.BROKEN_FRAME:
         _broken_frame()
         return
-    sys.exit(run_child(sys.argv[1:], lambda fps: FakeStream(mode, fps)))
+    sys.exit(run_child(sys.argv[1:], lambda fps, hidden_app_pid: FakeStream(mode, fps, hidden_app_pid)))
 
 
 if __name__ == "__main__":

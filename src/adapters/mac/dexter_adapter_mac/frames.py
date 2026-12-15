@@ -87,20 +87,32 @@ def build_error_record(error: BaseException) -> Record:
     return Record(error_kind(error), body=f"{type(error).__name__}: {error}".encode())
 
 
-def parse_child_args(args: Sequence[str]) -> tuple[Rect, float]:
-    x, y, w, h, fps = args
-    return Rect(int(x), int(y), int(w), int(h)), float(fps)
+@dataclass(frozen=True)
+class ChildArgs:
+    display: Rect
+    fps: float
+    hidden_app_pid: int | None
 
 
-def format_child_args(display: Rect, fps: float) -> list[str]:
-    return [str(display.x), str(display.y), str(display.w), str(display.h), repr(fps)]
+def parse_child_args(args: Sequence[str]) -> ChildArgs:
+    x, y, w, h, fps, *hidden = args
+    if len(hidden) > 1:
+        raise ValueError(f"the screen capture child takes at most one hidden app pid, got {hidden}")
+    return ChildArgs(Rect(int(x), int(y), int(w), int(h)), float(fps), int(hidden[0]) if hidden else None)
 
 
-def run_child(args: Sequence[str], make_stream: Callable[[float], ScreenStream]) -> int:
+def format_child_args(child_args: ChildArgs) -> list[str]:
+    display = child_args.display
+    hidden = [] if child_args.hidden_app_pid is None else [str(child_args.hidden_app_pid)]
+    return [str(display.x), str(display.y), str(display.w), str(display.h), repr(child_args.fps), *hidden]
+
+
+def run_child(args: Sequence[str], make_stream: Callable[[float, int | None], ScreenStream]) -> int:
     replies = os.fdopen(os.dup(sys.stdout.fileno()), "wb")
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
-    display, fps = parse_child_args(args)
-    return serve(make_stream(fps), display, sys.stdin.buffer, replies)
+    child_args = parse_child_args(args)
+    stream = make_stream(child_args.fps, child_args.hidden_app_pid)
+    return serve(stream, child_args.display, sys.stdin.buffer, replies)
 
 
 def serve(stream: ScreenStream, display: Rect, requests: BinaryIO, replies: BinaryIO) -> int:
@@ -164,9 +176,9 @@ class Child:
         self.replies.close()
 
 
-def launch_child(display: Rect, fps: float) -> Child:
+def launch_child(child_args: ChildArgs) -> Child:
     process = subprocess.Popen(
-        [sys.executable, "-m", CHILD_MODULE, *format_child_args(display, fps)],
+        [sys.executable, "-m", CHILD_MODULE, *format_child_args(child_args)],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         bufsize=0,
@@ -174,7 +186,7 @@ def launch_child(display: Rect, fps: float) -> Child:
     )
     if process.stdin is None or process.stdout is None:
         raise RuntimeError("the screen capture child has no pipes")
-    return Child(process, process.stdin, process.stdout, display)
+    return Child(process, process.stdin, process.stdout, child_args.display)
 
 
 def read_start(child: Child, timeout_s: float) -> None:
@@ -206,8 +218,9 @@ class ChildFailed(Exception):
 
 class ChildCapture(ScreenStream):
 
-    def __init__(self, fps: float = STREAM_FPS) -> None:
+    def __init__(self, fps: float = STREAM_FPS, hidden_app_pid: int | None = None) -> None:
         self.fps = fps
+        self.hidden_app_pid = hidden_app_pid
         self.lock = threading.Lock()
         self.child: Child | None = None
         self.restart_notes: list[CaptureRestart] = []
@@ -265,7 +278,8 @@ class ChildCapture(ScreenStream):
             if left_s <= 0:
                 break
             try:
-                self.child = start_child(display, self.fps, min(START_TIMEOUT_S, left_s))
+                child_args = ChildArgs(display, self.fps, self.hidden_app_pid)
+                self.child = start_child(child_args, min(START_TIMEOUT_S, left_s))
                 return self.request(self.child)
             except ChildFailed as failed:
                 self.end_child()
@@ -336,8 +350,8 @@ class ChildCapture(ScreenStream):
             raise RuntimeError(f"the screen capture child stopped with exit code {code}")
 
 
-def start_child(display: Rect, fps: float, timeout_s: float) -> Child:
-    child = launch_child(display, fps)
+def start_child(child_args: ChildArgs, timeout_s: float) -> Child:
+    child = launch_child(child_args)
     try:
         read_start(child, timeout_s)
     except BaseException:
@@ -348,5 +362,5 @@ def start_child(display: Rect, fps: float, timeout_s: float) -> Child:
 
 class SckFrameSource(PixelFrameSource):
 
-    def __init__(self, fps: float = STREAM_FPS, quality: int = JPEG_QUALITY) -> None:
-        super().__init__(ChildCapture(fps), quality)
+    def __init__(self, fps: float = STREAM_FPS, quality: int = JPEG_QUALITY, hidden_app_pid: int | None = None) -> None:
+        super().__init__(ChildCapture(fps, hidden_app_pid), quality)

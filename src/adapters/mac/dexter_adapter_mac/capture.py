@@ -141,16 +141,25 @@ def failing_start(slot: FrameSlot) -> Callable[[object], None]:
     return handler
 
 
-def whole_display_filter(screen: Any) -> Any:
-    return SCK.SCContentFilter.alloc().initWithDisplay_excludingApplications_exceptingWindows_(screen, [], [])
+def display_filter(content: Any, screen: Any, hidden_app_pid: int | None) -> Any:
+    hidden = [] if hidden_app_pid is None else [find_application(content, hidden_app_pid)]
+    return SCK.SCContentFilter.alloc().initWithDisplay_excludingApplications_exceptingWindows_(screen, hidden, [])
+
+
+def find_application(content: Any, pid: int) -> Any:
+    for application in content.applications():
+        if application.processID() == pid:
+            return application
+    raise RuntimeError(f"ScreenCaptureKit lists no application with pid {pid}, so its windows cannot be hidden")
 
 
 class SckStream(ScreenStream):
 
-    def __init__(self, fps: float = STREAM_FPS):
+    def __init__(self, fps: float = STREAM_FPS, hidden_app_pid: int | None = None):
         if fps <= 0:
             raise ValueError(f"fps must be positive, got {fps}")
         self.fps = fps
+        self.hidden_app_pid = hidden_app_pid
         self.slot: FrameSlot | NotStarted = NotStarted()
         self.stream: Any = None
         self.receiver: Any = None
@@ -189,7 +198,7 @@ class SckStream(ScreenStream):
         self.delegate.slot = slot
         self.queue = libdispatch.dispatch_queue_create(b"vla_client.screen_stream", None)
         self.stream = SCK.SCStream.alloc().initWithFilter_configuration_delegate_(
-            whole_display_filter(screen), self.configure(display), self.delegate
+            display_filter(content, screen, self.hidden_app_pid), self.configure(display), self.delegate
         )
         added, error = self.stream.addStreamOutput_type_sampleHandlerQueue_error_(
             self.receiver, SCK.SCStreamOutputTypeScreen, self.queue, None

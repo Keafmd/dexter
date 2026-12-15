@@ -37,6 +37,11 @@ def test_capture_is_a_fresh_unstarted_child_frame_source_each_time(mac):
     first, second = mac.capture(), mac.capture()
     assert isinstance(first, SckFrameSource)
     assert first is not second
+    assert first.stream.hidden_app_pid is None
+
+
+def test_capture_hides_the_app_the_adapter_names():
+    assert MacAdapter(hidden_app_pid=4242).capture().stream.hidden_app_pid == 4242
 
 
 def test_the_screen_lock_is_the_file_the_plugin_has_always_used(mac):

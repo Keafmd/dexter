@@ -12,10 +12,11 @@ import pytest
 import ScreenCaptureKit as SCK
 
 from dexter_adapter_mac import frames as child_capture
-from dexter_adapter_mac.capture import SckStream
-from dexter_adapter_mac.frames import NO_FRAME_HELD, ChildCapture
+from dexter_adapter_mac.capture import SckStream, find_application
+from dexter_adapter_mac.frames import NO_FRAME_HELD, ChildArgs, ChildCapture, format_child_args, parse_child_args
 from tests.adapters.mac.fake_capture_child import (
     FAILING_STARTS_VARIABLE,
+    HIDDEN_PIDS_FILE_VARIABLE,
     MODE_VARIABLE,
     SCREEN_SHAPE,
     STARTS_FILE_VARIABLE,
@@ -43,13 +44,32 @@ def fake_child(monkeypatch, tmp_path):
     monkeypatch.setattr(child_capture, "START_JITTER_S", 0.0)
     monkeypatch.setenv("PYTHONPATH", str(Path(__file__).parent))
     monkeypatch.setenv(STARTS_FILE_VARIABLE, str(tmp_path / "starts"))
+    monkeypatch.setenv(HIDDEN_PIDS_FILE_VARIABLE, str(tmp_path / "hidden_pids"))
     return tmp_path / "starts"
 
 
-def _capture(monkeypatch, mode: FakeMode, failing_starts: str = "") -> ChildCapture:
+def _capture(
+    monkeypatch, mode: FakeMode, failing_starts: str = "", hidden_app_pid: int | None = None
+) -> ChildCapture:
     monkeypatch.setenv(MODE_VARIABLE, mode.value)
     monkeypatch.setenv(FAILING_STARTS_VARIABLE, failing_starts)
-    return ChildCapture(child_capture.STREAM_FPS)
+    return ChildCapture(child_capture.STREAM_FPS, hidden_app_pid)
+
+
+class FakeApplication:
+    def __init__(self, pid: int) -> None:
+        self.pid = pid
+
+    def processID(self) -> int:
+        return self.pid
+
+
+class FakeContent:
+    def __init__(self, *pids: int) -> None:
+        self.listed = [FakeApplication(pid) for pid in pids]
+
+    def applications(self) -> list[FakeApplication]:
+        return self.listed
 
 
 @pytest.fixture
@@ -72,6 +92,34 @@ def test_the_newest_frame_comes_from_the_child_and_an_unchanged_screen_is_reused
     slot = FrameSlot(CHILD_DISPLAY)
     slot.put(screen(1), time.monotonic())
     assert slot.get().number > NO_FRAME_HELD
+
+
+def test_child_args_carry_the_hidden_app_pid_only_when_one_is_given():
+    hidden = ChildArgs(CHILD_DISPLAY, 30.0, 4242)
+    shown = ChildArgs(CHILD_DISPLAY, 30.0, None)
+    assert parse_child_args(format_child_args(hidden)) == hidden
+    assert parse_child_args(format_child_args(shown)) == shown
+    assert format_child_args(shown) == ["0", "0", "8", "6", "30.0"]
+
+
+def test_every_child_start_hides_the_same_app_even_after_a_restart(monkeypatch, fake_child):
+    stream = _capture(monkeypatch, FakeMode.ENDED_BY_SYSTEM_ON_SECOND_READ, failing_starts="2", hidden_app_pid=4242)
+    stream.start(CHILD_DISPLAY)
+    stream.latest()
+    stream.stop()
+    assert len(stream.restarts()) == 1
+    assert (fake_child.parent / "hidden_pids").read_text().split() == ["4242", "4242", "4242"]
+
+
+def test_a_child_with_no_hidden_app_gets_none(started, fake_child):
+    assert (fake_child.parent / "hidden_pids").read_text().split() == ["None"]
+
+
+def test_the_hidden_app_is_found_by_pid_and_a_missing_one_raises():
+    content = FakeContent(11, 4242, 12)
+    assert find_application(content, 4242) is content.applications()[1]
+    with pytest.raises(RuntimeError, match="no application with pid 99"):
+        find_application(content, 99)
 
 
 def test_a_child_that_only_sends_broken_frames_loses_the_capture_after_every_start_failed(monkeypatch, fake_child):
