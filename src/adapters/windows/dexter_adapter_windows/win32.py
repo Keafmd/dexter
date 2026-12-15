@@ -44,6 +44,8 @@ WS_EX_NOACTIVATE = 0x08000000
 DWMWA_EXTENDED_FRAME_BOUNDS = 9
 DWMWA_CLOAKED = 14
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+STILL_ACTIVE = 259
+ERROR_INVALID_PARAMETER = 87
 MAX_PATH_CHARS = 32768
 CLASS_NAME_CHARS = 256
 
@@ -160,6 +162,7 @@ declare(
     wintypes.LPWSTR,
     ctypes.POINTER(wintypes.DWORD),
 )
+declare(kernel32.GetExitCodeProcess, wintypes.BOOL, wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
 declare(kernel32.CloseHandle, wintypes.BOOL, wintypes.HANDLE)
 declare(kernel32.GetModuleHandleW, wintypes.HMODULE, wintypes.LPCWSTR)
 declare(user32.SetWindowsHookExW, wintypes.HHOOK, ctypes.c_int, HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD)
