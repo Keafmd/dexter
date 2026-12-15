@@ -217,6 +217,14 @@ def test_only_version_106_is_served():
     assert 16 == msgpack.unpackb(other)["protocol_version"]
 
 
+@pytest.mark.parametrize("message", [MAC, SERVER_CONFIG])
+@pytest.mark.parametrize("version", [float(PROTOCOL_VERSION), True, str(PROTOCOL_VERSION)])
+def test_protocol_version_requires_an_integer(message, version):
+    blob = _edit(message, set_=((("protocol_version",), version),))
+    with pytest.raises(ValueError, match="protocol version"):
+        decode(blob)
+
+
 @pytest.mark.parametrize(("blob", "match"), REFUSED)
 def test_a_bad_message_is_refused(blob, match):
     with pytest.raises(ValueError, match=match):

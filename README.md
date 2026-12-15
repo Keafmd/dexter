@@ -112,9 +112,11 @@ uv run dexter-server serve --host 127.0.0.1 --port 8765 --device cuda:0
 
 The setup form of the plugin can also install and run this server for you on Windows, Linux and Mac.
 
-## Using Dexter from Python
+## Using Dexter in your own harness
 
-The `dexter-client` package drives Dexter-1 from your own program, with your own planner and without the MCP. Install it with the package for your system: `dexter-adapter-mac`, `dexter-adapter-windows` or `dexter-adapter-linux`. The release attaches all of them as wheels:
+Skip the MCP and drive Dexter from your own agent loop with the `dexter-client` package. Your planner reads a screenshot and decides the steps. Dexter plays them on the real screen.
+
+Install `dexter-client` with the package for your system: `dexter-adapter-mac`, `dexter-adapter-windows` or `dexter-adapter-linux`. The release attaches all of them as wheels:
 ```
 V=0.1.0
 R=https://github.com/Steelman-Labs/dexter/releases/download/v$V
@@ -123,18 +125,25 @@ uv pip install "$R/dexter_interfaces-$V-py3-none-any.whl" "$R/dexter_client-$V-p
 
 Set `V` to the release you install. On Windows, install `dexter_adapter_windows-$V-py3-none-any.whl` in place of the Mac wheel. On Linux, install `dexter_adapter_linux-$V-py3-none-manylinux_2_39_x86_64.whl`, or the `aarch64` wheel.
 
-One gesture, then a batch:
+One step of a harness loop:
 ```python
-from dexter_client import Pointer, ServerAddress, connect
+from dexter_client import BatchStatus, Key, Pointer, ServerAddress, Type, connect
 from dexter_adapter_mac import MacAdapter
 
-address = ServerAddress("ws://127.0.0.1:8765/ws", None)
-with connect(MacAdapter(), address) as session:
-    window = session.windows()[0].id
-    session.pointer('Click the "Save" button', window)
-    batch = session.submit([Pointer('Click "File" in the menu bar', window), Pointer('Click "Export"', window)])
+with connect(MacAdapter(), ServerAddress("ws://127.0.0.1:8765/ws", None)) as session:
+    window = next(w.id for w in session.windows() if w.owner == "Safari")
+    screenshot = session.frame(window).jpeg
+    batch = session.submit([
+        Pointer('Click the "Search" field', window),
+        Type("rustic bread"),
+        Key(["enter"]),
+    ])
     result = batch.wait()
+    if result.status is BatchStatus.HELD:
+        print(result.held.id, result.held.error)
 ```
+
+Send `screenshot` to your planner, turn its answer into actions, and repeat. A failed step holds the batch at itself, so later steps never land in the wrong place.
 
 - Pick the adapter for your system: `MacAdapter` from `dexter_adapter_mac`, `WindowsAdapter` from `dexter_adapter_windows`, and `X11Adapter` or `WaylandAdapter` from `dexter_adapter_linux`. `WaylandAdapter` takes a store with `load`, `replace` and `clear` for the portal restore token.
 - For the hosted server, use `ServerAddress("https://api.steelmanlabs.com", key)`.

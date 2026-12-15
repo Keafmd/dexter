@@ -117,3 +117,59 @@ def test_an_unexpected_lock_error_is_not_reported_as_a_busy_screen(tmp_path, mon
         lock.acquire()
     assert not isinstance(failed.value, ScreenBusy)
     assert lock.fd is None
+
+
+def leave_holder(tmp_path, pid):
+    (tmp_path / "screen.lock").write_text(f"{pid} 2026-12-15T17:00:00+00:00")
+
+
+def test_a_running_process_is_running_and_a_killed_one_is_not(holder):
+    assert lock_module.process_running(os.getpid())
+    holder.process.kill()
+    holder.process.wait(HOLDER_WAIT_S)
+    assert not lock_module.process_running(holder.pid)
+
+
+def test_the_lock_of_a_dead_holder_is_taken_once_windows_frees_it(tmp_path, monkeypatch):
+    leave_holder(tmp_path, 4242)
+    real_try_lock = lock_module.try_lock
+    attempts = []
+
+    def free_on_the_third_try(fd):
+        attempts.append(fd)
+        return len(attempts) >= 3 and real_try_lock(fd)
+
+    monkeypatch.setattr(lock_module, "try_lock", free_on_the_third_try)
+    monkeypatch.setattr(lock_module, "process_running", lambda pid: False)
+    lock = WindowsScreenLock(tmp_path)
+    lock.acquire()
+    assert len(attempts) == 3
+    assert (tmp_path / "screen.lock").read_text().split(" ")[0] == str(os.getpid())
+    lock.release()
+
+
+def test_a_dead_holder_whose_lock_never_frees_still_reports_a_busy_screen(tmp_path, monkeypatch):
+    leave_holder(tmp_path, 4242)
+    monkeypatch.setattr(lock_module, "DEAD_HOLDER_RELEASE_S", 0.2)
+    monkeypatch.setattr(lock_module, "try_lock", lambda fd: False)
+    monkeypatch.setattr(lock_module, "process_running", lambda pid: False)
+    lock = WindowsScreenLock(tmp_path)
+    with pytest.raises(ScreenBusy) as busy:
+        lock.acquire()
+    assert busy.value.holder.pid == 4242
+    assert lock.fd is None
+
+
+def test_a_running_holder_reports_a_busy_screen_without_waiting(tmp_path, monkeypatch):
+    leave_holder(tmp_path, 4242)
+    attempts = []
+
+    def refuse(fd):
+        attempts.append(fd)
+        return False
+
+    monkeypatch.setattr(lock_module, "try_lock", refuse)
+    monkeypatch.setattr(lock_module, "process_running", lambda pid: True)
+    with pytest.raises(ScreenBusy):
+        WindowsScreenLock(tmp_path).acquire()
+    assert len(attempts) == 1
