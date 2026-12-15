@@ -55,3 +55,4 @@ CLOSE_TIMEOUT_S = 2.0
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
 KEY_VARIABLE = "DEXTER_SERVER_KEY"
 MLX_DEVICE = "mlx"
+MLX_CACHE_LIMIT_BYTES = 0
