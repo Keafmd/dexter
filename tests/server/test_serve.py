@@ -1,5 +1,7 @@
 import asyncio
 import io
+import logging
+import re
 import socket
 import threading
 import time
@@ -414,6 +416,18 @@ def test_the_model_gets_the_prompt_of_the_instruction_and_the_capture_size(clien
     client.send(thin.InstructionMessage("s1", "Click Save", 0))
     client.play(capture)
     assert "Device: pc. Screen: 960x512. Task: Click Save" == runner.fires[-1].task
+
+
+
+
+def test_each_model_call_logs_its_time_and_the_gap_since_the_previous_call(client, caplog):
+    caplog.set_level(logging.INFO, logger="dexter_server.session")
+    capture = client.ready()
+    client.send(thin.InstructionMessage("s1", "Click Save", 0))
+    client.play(capture)
+    calls = [record.getMessage() for record in caplog.records if record.getMessage().startswith("model call took")]
+    assert calls[0].endswith("the first call of this server")
+    assert re.fullmatch(r"model call took \d+ ms, \d+\.\d s after the previous call ended", calls[1])
 
 
 

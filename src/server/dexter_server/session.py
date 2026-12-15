@@ -217,6 +217,23 @@ def close_reason(error: object) -> str:
     return str(error).encode()[: thin.MAX_CLOSE_REASON_BYTES].decode(errors="ignore")
 
 
+class CallClock:
+    def __init__(self):
+        self.last_end: float | None = None
+
+    def note(self, started: float, ended: float) -> None:
+        took_ms = (ended - started) * 1000
+        if self.last_end is None:
+            log.info("model call took %.0f ms, the first call of this server", took_ms)
+        else:
+            log.info(
+                "model call took %.0f ms, %.1f s after the previous call ended",
+                took_ms,
+                started - self.last_end,
+            )
+        self.last_end = ended
+
+
 class Connection:
     def __init__(
         self,
@@ -224,11 +241,13 @@ class Connection:
         runner: Runner,
         config: thin.ServerConfigMessage,
         checked_sizes: set[tuple[int, int]],
+        clock: CallClock,
     ):
         self.ws = ws
         self.runner = runner
         self.config = config
         self.checked_sizes = checked_sizes
+        self.clock = clock
         self.model_lock = asyncio.Lock()
         self.new_frame = asyncio.Event()
         self.closing = False
@@ -438,11 +457,13 @@ class Connection:
         return True
 
     async def forward(self, fire: Fire) -> FireResult:
+        started = time.monotonic()
         try:
             result = await self.runner.fire(fire)
         except Exception as error:
             log.exception("the model call failed")
             raise ModelCallFailed(f"the model call failed: {error}") from error
+        self.clock.note(started, time.monotonic())
         checkpoint = self.runner.checkpoint
         if result.actions.shape != (checkpoint.chunk_size, checkpoint.action_dim):
             raise ModelCallFailed(

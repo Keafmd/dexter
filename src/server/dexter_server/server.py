@@ -30,7 +30,7 @@ from dexter_server.config import (
     WRONG_KEY,
 )
 from dexter_server.runner import ModelDirError, ModelRunner, Runner, download_model_dir
-from dexter_server.session import Connection, build_thin_config
+from dexter_server.session import CallClock, Connection, build_thin_config
 
 log = logging.getLogger(__name__)
 process_log = logging.getLogger("dexter_server")
@@ -61,6 +61,7 @@ class SessionServer:
         self.key = key
         self.thin_config = build_thin_config(runner.checkpoint)
         self.checked_sizes: set[tuple[int, int]] = set()
+        self.clock = CallClock()
         self.occupant: ServerConnection | None = None
         self.clients: set[ServerConnection] = set()
         self.stopped: asyncio.Future[None] = asyncio.get_running_loop().create_future()
@@ -108,7 +109,7 @@ class SessionServer:
             first = await ws.recv(decode=False)
         except ConnectionClosed:
             return
-        connection = Connection(ws, self.runner, self.thin_config, self.checked_sizes)
+        connection = Connection(ws, self.runner, self.thin_config, self.checked_sizes, self.clock)
         await connection.serve(first)
 
     def refusal_for(self, ws: ServerConnection) -> tuple[int, str] | None:
