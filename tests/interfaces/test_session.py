@@ -28,6 +28,7 @@ from vla_client.session import (
     CloseInfo,
     EndRule,
     KeyRefused,
+    LinkLoss,
     ModelInfo,
     Phase,
     Play,
@@ -196,14 +197,19 @@ def test_the_session_opens_through_the_queue_and_names_the_model(session_on):
         assert post == b'{"model":"dexter-2026"}'
 
 
-def test_actions_before_ready_are_refused_and_keys_play_after(session_on):
+def test_a_pointer_before_ready_is_refused_and_keys_play_before_and_after(session_on):
     hosted = FakeApiServer()
     hosted.answers = [hosted.session(queue_position=1)]
-    session = session_on(hosted)
+    waiting_desktop = FakeDesktop()
+    session = session_on(hosted, waiting_desktop)
     session.open()
     with pytest.raises(Refused, match="wait for 'session ready'"):
         session.play_pointer("click", None, 5.0, threading.Event())
-    with pytest.raises(Refused):
+    session.send_keys(["a"], threading.Event())
+    session.type_text("early", threading.Event())
+    assert (waiting_desktop.keys, waiting_desktop.typed) == ([["a"]], ["early"])
+    session.close()
+    with pytest.raises(Refused, match="session closed"):
         session.send_keys(["a"], threading.Event())
     with FakeSessionServer() as server:
         desktop = FakeDesktop()
@@ -270,6 +276,45 @@ def test_a_drop_after_a_press_fails(session_on):
         with pytest.raises(ActionFailed, match="after the model sent input"):
             session.play_pointer("click", None, 20.0, threading.Event())
         assert desktop.released >= 1
+
+
+def require_local_input(session, stream, desktop) -> None:
+    assert session.state().phase is Phase.LOCAL
+    assert not stream.stopped
+    assert session.frame(None)
+    with pytest.raises(Refused, match="session local: the pointer model is unavailable"):
+        session.play_pointer("click", None, 5.0, threading.Event())
+    session.type_text("still here", threading.Event())
+    assert desktop.typed[-1] == "still here"
+
+
+def test_a_failed_open_keeps_local_input_when_asked(session_on):
+    hosted = FakeApiServer()
+    hosted.answers = [hosted.session("failed", error="no worker could take it")]
+    stream, desktop = FakeStream(), FakeDesktop()
+    session = session_on(hosted, desktop, stream, link_loss=LinkLoss.KEEP_LOCAL)
+    session.open()
+    assert wait_until(lambda: session.state().phase is Phase.LOCAL)
+    assert "no worker could take it" in session.state().detail
+    assert wait_until(hosted.closed)
+    require_local_input(session, stream, desktop)
+    session.close()
+    assert (session.state().phase, stream.stopped) == (Phase.CLOSED, True)
+
+
+def test_a_terminal_close_keeps_local_input_when_asked(session_on):
+    with FakeSessionServer() as server:
+        hosted = ready_api(server.url)
+        stream, desktop = FakeStream(), FakeDesktop()
+        session = ready(session_on(hosted, desktop, stream, link_loss=LinkLoss.KEEP_LOCAL))
+        server.connections[0].ws.close(4410, "the idle time ran out")
+        assert wait_until(lambda: session.state().phase is Phase.LOCAL)
+        assert session.state().detail == "the pointer model is unavailable: the idle time ran out"
+        assert wait_until(hosted.closed)
+        time.sleep(0.2)
+        assert len(server.connections) == 1
+        assert desktop.released == 0
+        require_local_input(session, stream, desktop)
 
 
 def test_close_and_a_failed_open_free_the_capture_and_the_api(session_on):

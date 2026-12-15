@@ -52,6 +52,7 @@ from vla_client.session import (
     ENDED_PHASES,
     EndRule,
     HostedApi,
+    LinkLoss,
     Phase,
     PointerEnd,
     Refused,
@@ -93,8 +94,9 @@ def make_thin_session(
     desktop: Desktop,
     frames: FrameSource,
     api: HostedApi | None,
+    link_loss: LinkLoss,
 ) -> Session:
-    return ThinSession(address.endpoint(api), desktop, frames, adapter.name, package_version())
+    return ThinSession(address.endpoint(api), desktop, frames, adapter.name, package_version(), link_loss)
 
 
 @dataclass(frozen=True)
@@ -158,7 +160,9 @@ class DexterSession:
         self.streak_start: float | None = None
         self.last_user_mouse = 0.0
 
-    def start(self, address: ServerAddress, prompt: Callable[[Permission], bool] | None) -> None:
+    def start(
+        self, address: ServerAddress, prompt: Callable[[Permission], bool] | None, link_loss: LinkLoss
+    ) -> None:
         lock = self.adapter.screen_lock()
         lock.acquire()
         self.resources.add("screen lock", lambda: self.unlock(lock))
@@ -173,7 +177,7 @@ class DexterSession:
         self.watch = self.adapter.watch_mouse(self.user_mouse, self.watch_failed)
         self.require_not_ending()
         api = None if not address.hosted else KeyWatchingApi(address.url, address.key, self.note_refusal)
-        self.thin = make_thin_session(self.adapter, address, self.desktop, self.adapter.capture(), api)
+        self.thin = make_thin_session(self.adapter, address, self.desktop, self.adapter.capture(), api, link_loss)
         self.thin.open()
         self.require_not_ending()
         self.player = Player(Controls(self.thin, self.desktop), self.error_for, self.end_by)
@@ -411,10 +415,11 @@ def open_session(
     *,
     prompt: Callable[[Permission], bool] | None = None,
     takeover_s: float = DEFAULT_TAKEOVER_S,
+    link_loss: LinkLoss = LinkLoss.END_SESSION,
 ) -> DexterSession:
     session = DexterSession(adapter, takeover_s)
     try:
-        session.start(address, prompt)
+        session.start(address, prompt, link_loss)
     except BaseException:
         session.resources.release()
         raise

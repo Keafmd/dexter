@@ -50,6 +50,7 @@ from vla_client.screen import ScreenPoint, WindowInfo
 from vla_client.session import (
     FixedEndpoint,
     HostedApi,
+    LinkLoss,
     Phase,
     PointerEnd,
     PointerHow,
@@ -237,6 +238,7 @@ def test_opening_takes_the_lock_then_access_then_the_watch_then_the_session(fake
     assert thin_factory.calls[0][2] is fake_adapter.fake_desktop
     assert thin_factory.calls[0][3] is fake_adapter.frame_source
     assert thin_factory.calls[0][4] is None
+    assert thin_factory.calls[0][5] is LinkLoss.END_SESSION
     session.close()
 
 
@@ -343,7 +345,7 @@ def test_connect_reports_a_session_that_ended_while_it_waited(fake_adapter, thin
 def test_connect_raises_key_refused_when_the_hosted_api_refuses_the_key(fake_adapter, local_address, monkeypatch):
     refusing = httpx.MockTransport(lambda request: httpx.Response(401, json={"detail": "bad key"}))
 
-    def factory(adapter, address, desktop, frames, api):
+    def factory(adapter, address, desktop, frames, api, link_loss):
         api.http = httpx.Client(base_url=api.base_url, transport=refusing)
         with pytest.raises(ServerKeyRefused):
             api.models()
@@ -874,8 +876,11 @@ def test_a_holder_close_finishes_before_a_concurrent_ensure_opens_again(
 def test_the_production_factory_builds_a_thin_session_for_the_adapter_and_address(fake_adapter, local_address):
     desktop = fake_adapter.fake_desktop
     frames = object()
-    thin = session_module.make_thin_session(fake_adapter, local_address, desktop, frames, None)
+    thin = session_module.make_thin_session(
+        fake_adapter, local_address, desktop, frames, None, LinkLoss.KEEP_LOCAL
+    )
     assert isinstance(thin, ThinSession)
+    assert thin.link_loss is LinkLoss.KEEP_LOCAL
     assert isinstance(thin.endpoint, FixedEndpoint)
     assert thin.endpoint.endpoint() == (local_address.url, None)
     assert thin.platform is fake_adapter.name

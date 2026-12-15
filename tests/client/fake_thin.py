@@ -122,8 +122,8 @@ class FakeThinFactory:
         self.calls: list[tuple] = []
         self.configure = None
 
-    def __call__(self, adapter, address, desktop, frames, api) -> FakeThin:
-        self.calls.append((adapter, address, desktop, frames, api))
+    def __call__(self, adapter, address, desktop, frames, api, link_loss) -> FakeThin:
+        self.calls.append((adapter, address, desktop, frames, api, link_loss))
         thin = FakeThin(desktop, self.order)
         if self.configure is not None:
             self.configure(thin)

@@ -6,7 +6,7 @@ import pytest
 from tests.interfaces.protocol_fakes import FAST, FakeDesktop, FakeStream, open_rig
 from vla_client import session as endpoint
 from vla_client.screen import PixelFrameSource
-from vla_client.session import HostedApi, HostedApiEndpoint, ThinSession
+from vla_client.session import HostedApi, HostedApiEndpoint, LinkLoss, ThinSession
 from vla_protocol import Platform
 
 
@@ -28,13 +28,14 @@ def api():
 def session_on():
     opened: list[ThinSession] = []
 
-    def make(hosted, desktop=None, stream=None, model=None) -> ThinSession:
+    def make(hosted, desktop=None, stream=None, model=None, link_loss=LinkLoss.END_SESSION) -> ThinSession:
         session = ThinSession(
             HostedApiEndpoint(hosted.api(), model),
             desktop or FakeDesktop(),
             PixelFrameSource(stream or FakeStream()),
             Platform.MACOS,
             "0.1.0",
+            link_loss,
         )
         opened.append(session)
         return session

@@ -114,12 +114,19 @@ class Phase(Enum):
     OPENING = "opening"
     READY = "ready"
     RECONNECTING = "reconnecting"
+    LOCAL = "local"
     CLOSED = "closed"
     FAILED = "failed"
 
 
-LIVE_PHASES = (Phase.OPENING, Phase.READY, Phase.RECONNECTING)
+class LinkLoss(Enum):
+    END_SESSION = "end session"
+    KEEP_LOCAL = "keep local"
+
+
+LIVE_PHASES = (Phase.OPENING, Phase.READY, Phase.RECONNECTING, Phase.LOCAL)
 ENDED_PHASES = (Phase.CLOSED, Phase.FAILED)
+SETTLED_PHASES = (Phase.LOCAL, *ENDED_PHASES)
 
 
 @dataclass(frozen=True)
@@ -1319,7 +1326,9 @@ class ThinSession:
         frames: FrameSource,
         platform: Platform,
         package_version: str,
+        link_loss: LinkLoss = LinkLoss.END_SESSION,
     ):
+        self.link_loss = link_loss
         self.endpoint = endpoint
         self.desktop = desktop
         self.frames = frames
@@ -1363,7 +1372,7 @@ class ThinSession:
 
     def advance(self, phase: Phase, detail: str | None = None, **changes: str | None) -> None:
         with self.lock:
-            if self.current.phase not in ENDED_PHASES:
+            if self.current.phase not in SETTLED_PHASES:
                 self.current = replace(self.current, phase=phase, detail=detail, **changes)
 
     def finish(self, phase: Phase, detail: str | None) -> None:
@@ -1379,6 +1388,26 @@ class ThinSession:
             except Exception as error:
                 log.exception("closing the session failed")
                 self.cleanup_errors.append(error)
+
+    def lose_link(self, reason: str) -> None:
+        if self.link_loss is LinkLoss.END_SESSION:
+            self.finish(Phase.FAILED, reason)
+            return
+        with self.lock:
+            if self.current.phase in SETTLED_PHASES:
+                return
+            self.current = replace(self.current, phase=Phase.LOCAL, detail=f"the pointer model is unavailable: {reason}")
+            link, self.link = self.link, None
+        with self.play_lock:
+            playing = self.play is not None and not self.play.ended
+        steps = [partial(self.close_link, link), self.endpoint.close]
+        if playing:
+            steps.insert(0, self.desktop.release_all)
+        for step in steps:
+            try:
+                step()
+            except Exception:
+                log.exception("dropping the lost server link failed")
 
     def close_link(self, link: Link | None) -> None:
         if link is not None:
@@ -1423,7 +1452,7 @@ class ThinSession:
         except Exception as error:
             log.exception("the live session did not open")
             self.failure = error
-            self.finish(Phase.FAILED, reason_of(error))
+            self.lose_link(reason_of(error))
 
     def run_reconnect(self) -> None:
         try:
@@ -1433,7 +1462,7 @@ class ThinSession:
         except Exception as error:
             log.exception("the live session did not reconnect")
             self.failure = error
-            self.finish(Phase.FAILED, reason_of(error))
+            self.lose_link(reason_of(error))
 
     def open_failure(self) -> Exception | None:
         return self.failure
@@ -1475,7 +1504,7 @@ class ThinSession:
     def install(self, link: Link) -> None:
         config = served_config(link.connection)
         with self.lock:
-            late = self.current.phase in ENDED_PHASES or self.cancelled.is_set()
+            late = self.current.phase in SETTLED_PHASES or self.cancelled.is_set()
             if not late:
                 self.link = link
                 model = self.current.model if config.model is None else config.model
@@ -1500,7 +1529,7 @@ class ThinSession:
         if info.reconnects:
             threading.Thread(target=self.run_reconnect, name="vla-reconnect", daemon=True).start()
         else:
-            self.finish(Phase.FAILED, info.reason or info.shown())
+            self.lose_link(info.reason or info.shown())
 
     def require_display(self) -> Rect:
         if self.display is None:
@@ -1552,9 +1581,14 @@ class ThinSession:
             state, link = self.current, self.link
         if state.phase is Phase.READY and link is not None:
             return link
-        if state.phase in ENDED_PHASES:
+        if state.phase in SETTLED_PHASES:
             raise Refused(f"{what} refused, {state.shown()}")
         raise Refused(f"{what} refused, {state.shown()}: wait for 'session ready' first")
+
+    def require_live(self, what: str) -> None:
+        state = self.state()
+        if state.phase in ENDED_PHASES:
+            raise Refused(f"{what} refused, {state.shown()}")
 
     def resolve_view(self, view: View | None) -> Rect:
         display = self.require_display()
@@ -1614,7 +1648,7 @@ class ThinSession:
         while True:
             with self.lock:
                 state, link = self.current, self.link
-            if state.phase in ENDED_PHASES:
+            if state.phase in SETTLED_PHASES:
                 raise ActionFailed(f"the session was lost: {state.shown()}")
             if state.phase is Phase.READY and link is not None and link is not old:
                 return
@@ -1689,15 +1723,15 @@ class ThinSession:
             self.on_close(connection, CloseInfo(None, f"the session end failed: {error}"))
 
     def send_keys(self, keys: list[str], stopped: threading.Event) -> None:
-        self.require_ready("press_key")
+        self.require_live("press_key")
         self.desktop.press_keys(keys, stopped)
 
     def type_text(self, text: str, stopped: threading.Event) -> None:
-        self.require_ready("type")
+        self.require_live("type")
         self.desktop.type_text(text, stopped)
 
     def scroll(self, x: float, y: float, notches: int, stopped: threading.Event) -> None:
-        self.require_ready("scroll")
+        self.require_live("scroll")
         if stopped.is_set():
             return
         self.desktop.apply(MouseCommand(ScreenPoint(round(x), round(y)), False, False, notches))
