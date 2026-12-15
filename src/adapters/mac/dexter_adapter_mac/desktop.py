@@ -7,7 +7,7 @@ import Quartz
 from pynput import keyboard
 from pynput.keyboard import Controller as KeyboardController
 
-from dexter_adapter_mac.config import DRAG_HOLD_S, DRAG_STEP_S, MAX_CLICK_COUNT
+from dexter_adapter_mac.config import DRAG_HOLD_S, DRAG_STEP_S, MAX_CLICK_COUNT, TYPE_KEY_GAP_S
 from dexter_client.mouse import drag_path
 from vla_client.config import NORMAL_WINDOW_LAYER
 from vla_client.screen import ButtonName, MouseCommand, ScreenPoint, WindowInfo, sizeable
@@ -211,6 +211,8 @@ class MacDesktop:
 
     def type_text(self, text: str, stopped: threading.Event) -> None:
         for index, character in enumerate(text):
+            if index and stopped.wait(TYPE_KEY_GAP_S):
+                return
             if stopped.is_set():
                 return
             try:

@@ -6,7 +6,7 @@ import Quartz
 from pynput.keyboard import Key, KeyCode
 
 from dexter_adapter_mac import desktop as desktop_module
-from dexter_adapter_mac.config import DRAG_HOLD_S, DRAG_STEP_S
+from dexter_adapter_mac.config import DRAG_HOLD_S, DRAG_STEP_S, TYPE_KEY_GAP_S
 from tests.adapters.mac.mac_events import Recorder, click_state_of, kind_of, point_of
 from vla_client.screen import ButtonName, Desktop, ScreenPoint
 
@@ -148,6 +148,41 @@ def test_a_post_that_fails_halfway_through_a_drag_still_releases_the_button(desk
 
 def test_the_drag_waits_are_the_legacy_ones():
     assert (DRAG_HOLD_S, DRAG_STEP_S) == (0.1, 0.01)
+
+
+class TypingKeyboard:
+    def __init__(self, at: list) -> None:
+        self.at = at
+
+    def type(self, character) -> None:
+        self.at.append((character, time.monotonic()))
+
+
+def test_typing_leaves_a_gap_between_characters_so_the_app_keeps_up(monkeypatch):
+    at: list = []
+    monkeypatch.setattr(desktop_module, "KeyboardController", lambda: TypingKeyboard(at))
+
+    desktop_module.MacDesktop().type_text("abc", threading.Event())
+
+    assert [character for character, _ in at] == ["a", "b", "c"]
+    gaps = [later - earlier for (_, earlier), (_, later) in zip(at, at[1:], strict=False)]
+    assert all(gap >= TYPE_KEY_GAP_S for gap in gaps)
+
+
+def test_a_stop_during_typing_ends_it_before_the_next_character(monkeypatch):
+    at: list = []
+    stopped = threading.Event()
+
+    class StoppingKeyboard(TypingKeyboard):
+        def type(self, character) -> None:
+            super().type(character)
+            stopped.set()
+
+    monkeypatch.setattr(desktop_module, "KeyboardController", lambda: StoppingKeyboard(at))
+
+    desktop_module.MacDesktop().type_text("abc", stopped)
+
+    assert [character for character, _ in at] == ["a"]
 
 
 def test_press_keys_presses_in_order_and_releases_in_reverse(monkeypatch):

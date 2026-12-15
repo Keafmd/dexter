@@ -4,8 +4,8 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from dexter_client.actions import Action, Change, Controls, Pointer, Step
-from dexter_client.config import MAX_WAIT_S, PLAYER_POLL_S
+from dexter_client.actions import Action, Change, Controls, Pointer, Step, Wait
+from dexter_client.config import MAX_WAIT_S, PLAYER_POLL_S, UI_SETTLE_S
 from dexter_client.errors import BatchEnded, SessionBusy
 from dexter_client.events import (
     ActiveStep,
@@ -114,8 +114,16 @@ class Batch:
 
 class Player:
 
-    def __init__(self, controls: Controls, error_for: ErrorFor, on_ended: EndedHandler) -> None:
+    def __init__(
+        self,
+        controls: Controls,
+        error_for: ErrorFor,
+        on_ended: EndedHandler,
+        *,
+        settle_s: float = UI_SETTLE_S,
+    ) -> None:
         self.controls = controls
+        self.settle_s = settle_s
         self.session = controls.session
         self.error_for = error_for
         self.on_ended = on_ended
@@ -377,20 +385,23 @@ class Player:
             self.session.keepalive()
             value = step.action.run(self.controls, stopped)
         except PermissionMissing as lost:
-            self.finish(step, None, lost, fatal=True)
+            self.finish(step, None, lost, fatal=True, stopped=stopped.is_set())
         except Exception as error:
             log.exception("step %s failed", step.id)
-            self.finish(step, None, error, fatal=False)
+            self.finish(step, None, error, fatal=False, stopped=stopped.is_set())
         else:
-            self.finish(step, value, None, fatal=False)
+            ran_whole = not stopped.is_set()
+            if ran_whole and not isinstance(step.action, Wait):
+                stopped.wait(self.settle_s)
+            self.finish(step, value, None, fatal=False, stopped=not ran_whole)
 
-    def finish(self, step: Step, value: object, error: Exception | None, *, fatal: bool) -> None:
+    def finish(self, step: Step, value: object, error: Exception | None, *, fatal: bool, stopped: bool) -> None:
         with self.cond:
             if error is None:
-                status = StepStatus.STOPPED if self.stopped.is_set() else StepStatus.DONE
+                status = StepStatus.STOPPED if stopped else StepStatus.DONE
                 if isinstance(step.action, Pointer):
                     self.pointers += 1
-            elif self.stopped.is_set() and not fatal:
+            elif stopped and not fatal:
                 status = StepStatus.STOPPED
             else:
                 status = StepStatus.FAILED

@@ -48,7 +48,7 @@ def thin(desktop) -> FakeThin:
 @pytest.fixture
 def player(thin, desktop):
     ended: list[Exception] = []
-    made = Player(Controls(thin, desktop), SessionEnded, ended.append)
+    made = Player(Controls(thin, desktop), SessionEnded, ended.append, settle_s=0)
     yield made, ended
     made.shutdown(5)
 
@@ -525,3 +525,46 @@ def test_a_queued_id_is_rewritten_in_place_and_new_ids_listed_with_it_follow_it(
 def test_an_unknown_id_in_remove_is_refused():
     with pytest.raises(ValueError, match="nope"):
         merge(Lineup((step("a"),), None, ()), Change(remove=("nope",)))
+
+
+LONG_SETTLE_S = 30.0
+
+
+@pytest.fixture
+def settling(thin, desktop):
+    made = Player(Controls(thin, desktop), SessionEnded, lambda error: None, settle_s=LONG_SETTLE_S)
+    yield made
+    made.shutdown(5)
+
+
+def test_an_input_step_ends_only_after_the_screen_had_time_to_react(thin, settling):
+    batch = settling.submit([Type("a"), Type("b")])
+    thin.ready()
+    assert wait_until(lambda: typed(thin) == ["type:a"])
+
+    progress = batch.progress()
+
+    assert progress.results == ()
+    assert progress.active.step.id == "s1"
+    assert typed(thin) == ["type:a"]
+
+
+def test_a_stop_during_the_pause_ends_at_once_and_the_step_counts_as_done(thin, settling):
+    batch = settling.submit([Type("a"), Type("b")])
+    thin.ready()
+    assert wait_until(lambda: typed(thin) == ["type:a"])
+
+    batch.edit(Change(), stop=True)
+    result = waited(batch, timeout_s=5.0)
+
+    assert [(r.id, r.status) for r in result.results] == [("s1", StepStatus.DONE)]
+    assert typed(thin) == ["type:a"]
+
+
+def test_a_wait_step_has_no_pause_after_it(thin, settling):
+    batch = settling.submit([Wait(0)])
+    thin.ready()
+
+    result = waited(batch, timeout_s=5.0)
+
+    assert result.status is BatchStatus.COMPLETE
