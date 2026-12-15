@@ -108,6 +108,7 @@ class App:
         self.ask: Ask | None = None
         self.counted: CloseResult | None = None
         self.setup_lock = anyio.Lock()
+        self.local_start_lock = anyio.Lock()
         if configuration.address is not None:
             self.configure(configuration.address, runs_here=configuration.runs_here)
 
@@ -183,11 +184,13 @@ class App:
                 return [text_block("no session was open")]
             async with self.setup_lock:
                 done = None if self.configured() else await self.set_up(ask)
-        self.ask = ask
         tools = self.session_tools()
-        if name == "act" and not tools.held():
-            if self.local is not None:
+        if name == "act" and self.local is not None and not tools.held():
+            if self.local_start_lock.locked():
+                raise Refused("Dexter-1 is already starting on this computer. Wait before retrying act.")
+            async with self.local_start_lock:
                 await anyio.to_thread.run_sync(self.local.ensure_running, self.local_start_s, log_local_wait)
+        self.ask = ask
         deliberate_close = name == "close" and tools.held() and tools.ended_text() is None
         try:
             result = await tools.call(name, arguments)

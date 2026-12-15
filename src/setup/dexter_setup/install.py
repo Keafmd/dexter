@@ -156,6 +156,19 @@ def platform_fits(tag: str, system: str, machine: str) -> bool:
     raise LocalServerError(f"Local inference installs on Windows and Linux, not on {system}.")
 
 
+def artifact_bytes(artifact: dict) -> int:
+    if "size" in artifact:
+        return artifact["size"]
+    # uv can omit the size for wheels from the PyTorch CUDA index.
+    url = artifact["url"]
+    response = httpx.head(url, follow_redirects=True, timeout=HTTP_TIMEOUT_S, headers={"Accept-Encoding": "identity"})
+    response.raise_for_status()
+    length = response.headers.get("Content-Length", "")
+    if not length.isdecimal() or int(length) <= 0:
+        raise LocalServerError(f"Cannot determine the download size of {url}.")
+    return int(length)
+
+
 def environment_bytes(lock: bytes, system: str, machine: str) -> int:
     if system not in ("Windows", "Linux"):
         raise LocalServerError(f"Local inference installs on Windows and Linux, not on {system}.")
@@ -164,10 +177,10 @@ def environment_bytes(lock: bytes, system: str, machine: str) -> int:
         wheels = package.get("wheels")
         if wheels is None:
             sdist = package.get("sdist")
-            total += sdist["size"] if sdist else 0
+            total += artifact_bytes(sdist) if sdist else 0
             continue
         fitting = [
-            wheel["size"]
+            artifact_bytes(wheel)
             for wheel in wheels
             if wheel_fits(unquote(Path(urlsplit(wheel["url"]).path).name), system, machine)
         ]
@@ -260,7 +273,7 @@ def run_command(uv: str, server_dir: Path, env_file: Path, *program: str) -> lis
         "--project",
         str(server_dir),
         "--env-file",
-        str(env_file),
+        env_file.as_posix(),  # uv treats backslashes in --env-file as escapes.
         *program,
     ]
 

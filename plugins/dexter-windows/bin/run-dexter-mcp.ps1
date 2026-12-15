@@ -7,6 +7,11 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
+# Some MCP hosts omit ProgramFiles. Without it, nvidia-smi can fail to initialize NVML.
+if (-not $env:ProgramFiles) {
+    $env:ProgramFiles = [Environment]::GetFolderPath('ProgramFiles')
+}
+
 $UvVersion = '0.13.13'
 $PythonVersion = '3.13'
 $DexterVersion = '0.1.0'
