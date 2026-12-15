@@ -3,7 +3,7 @@ import time
 
 import pytest
 import Quartz
-from pynput.keyboard import Key
+from pynput.keyboard import Key, KeyCode
 
 from dexter_adapter_mac import desktop as desktop_module
 from dexter_adapter_mac.config import DRAG_HOLD_S, DRAG_STEP_S
@@ -52,9 +52,7 @@ def test_move_after_cancellation_posts_nothing(desktop, posted):
 
 
 @pytest.mark.parametrize("count", [1, 2, 3])
-@pytest.mark.parametrize(
-    ("button", "down", "up"), [("left", LEFT_DOWN, LEFT_UP), ("right", RIGHT_DOWN, RIGHT_UP)]
-)
+@pytest.mark.parametrize(("button", "down", "up"), [("left", LEFT_DOWN, LEFT_UP), ("right", RIGHT_DOWN, RIGHT_UP)])
 def test_click_posts_a_press_and_release_pair_for_each_count_with_its_click_state(
     desktop, posted, count, button: ButtonName, down, up
 ):
@@ -104,9 +102,7 @@ def test_a_drag_presses_at_the_start_moves_along_the_path_and_releases_at_the_en
     assert not desktop.left_down
 
 
-def test_a_drag_cancelled_during_the_hold_releases_at_the_start_and_does_not_wait_it_out(
-    desktop, posted, monkeypatch
-):
+def test_a_drag_cancelled_during_the_hold_releases_at_the_start_and_does_not_wait_it_out(desktop, posted, monkeypatch):
     monkeypatch.setattr(desktop_module, "DRAG_HOLD_S", 30.0)
     stopped = threading.Event()
     threading.Timer(0.1, stopped.set).start()
@@ -170,3 +166,17 @@ def test_press_keys_presses_in_order_and_releases_in_reverse(monkeypatch):
     letter = desktop_module.resolve_key("a")
     assert log == [("press", Key.cmd), ("press", letter), ("release", letter), ("release", Key.cmd)]
     assert desktop.held_keys == []
+
+
+@pytest.mark.parametrize(
+    ("name", "vk"), [("a", 0x00), ("A", 0x00), ("b", 0x0B), ("i", 0x22), ("1", 0x12), ("/", 0x2C), (";", 0x29)]
+)
+def test_a_character_in_a_shortcut_is_its_us_key_in_every_layout(name, vk):
+    assert desktop_module.resolve_key(name) == KeyCode.from_vk(vk)
+
+
+def test_named_keys_and_other_characters_resolve_as_pynput_does():
+    assert desktop_module.resolve_key("cmd") == Key.cmd
+    assert desktop_module.resolve_key("é") == KeyCode.from_char("é")
+    with pytest.raises(ValueError, match="unknown key"):
+        desktop_module.resolve_key("hyper")
