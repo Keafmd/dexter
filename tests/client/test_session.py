@@ -48,6 +48,7 @@ from tests.client.fake_thin import FakeThin
 from vla_client.config import QUEUE_WAIT_S
 from vla_client.screen import ScreenPoint, WindowInfo
 from vla_client.session import (
+    Address,
     FixedEndpoint,
     HostedApi,
     LinkLoss,
@@ -900,7 +901,7 @@ def test_the_production_factory_builds_a_thin_session_for_the_adapter_and_addres
     assert isinstance(thin, ThinSession)
     assert thin.link_loss is LinkLoss.KEEP_LOCAL
     assert isinstance(thin.endpoint, FixedEndpoint)
-    assert thin.endpoint.endpoint() == (local_address.url, None)
+    assert thin.endpoint.endpoint() == Address(local_address.url, None)
     assert thin.platform is fake_adapter.name
     assert thin.desktop is desktop
     assert thin.frames is frames

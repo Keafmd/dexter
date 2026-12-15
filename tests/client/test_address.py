@@ -1,7 +1,7 @@
 import pytest
 
 from dexter_client.address import ServerAddress
-from vla_client.session import FixedEndpoint, HostedApi, HostedApiEndpoint
+from vla_client.session import Address, FixedEndpoint, HostedApi, HostedApiEndpoint
 
 
 def test_own_server_needs_no_key():
@@ -9,7 +9,7 @@ def test_own_server_needs_no_key():
     assert not address.hosted
     endpoint = address.endpoint(None)
     assert isinstance(endpoint, FixedEndpoint)
-    assert endpoint.endpoint() == ("ws://127.0.0.1:8765/ws", None)
+    assert endpoint.endpoint() == Address("ws://127.0.0.1:8765/ws", None)
 
 
 def test_hosted_address_uses_the_api_endpoint():
