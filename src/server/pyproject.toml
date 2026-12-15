@@ -1,0 +1,62 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "dexter-server"
+version = "0.1.0"
+description = "Self-hosted Dexter-1 server: the session layer and the model that runs one step per fire"
+requires-python = ">=3.13,<3.14"
+license = "Apache-2.0"
+dependencies = [
+    "dexter-interfaces",
+    "torch",
+    "torch==2.10.0 ; sys_platform == 'win32'",
+    "torchvision==0.25.0 ; sys_platform == 'win32'",
+    "transformers==5.3.0",
+    "lerobot==0.5.1",
+    "safetensors",
+    "huggingface_hub",
+    "numpy>=2.0,<2.3",
+    "Pillow==12.1.1",
+    "websockets>=16.0,<17",
+    "click>=8.1,<9",
+    "flash-linear-attention>=0.5.0,<1; sys_platform == 'linux'",
+    "mlx>=0.32.5 ; sys_platform == 'darwin'",
+]
+
+[project.scripts]
+dexter-server = "dexter_server.server:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "ruff==0.15.6",
+    "dexter-interfaces",
+]
+
+[tool.uv.sources]
+dexter-interfaces = { path = "../interfaces" }
+torch = { index = "pytorch-cu128", marker = "sys_platform == 'win32'" }
+torchvision = { index = "pytorch-cu128", marker = "sys_platform == 'win32'" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.uv.workspace]
+members = []
+
+[tool.hatch.build.targets.wheel]
+packages = ["dexter_mlx", "dexter_model", "dexter_server"]
+
+[tool.pytest.ini_options]
+testpaths = ["../../tests/server"]
+addopts = "--import-mode=importlib -m 'not slow'"
+pythonpath = ["../.."]
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "slow: tests that load a real checkpoint or run heavy inference, deselected by default",
+]
