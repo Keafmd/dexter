@@ -25,7 +25,7 @@ from dexter_client.events import (
     StepStatus,
 )
 from dexter_client.permissions import PermissionMissing
-from vla_client.session import ENDED_PHASES, Phase, SessionState
+from vla_client.session import ENDED_PHASES, Phase, PointerEnd, PointerHow, SessionState
 
 log = logging.getLogger(__name__)
 
@@ -396,7 +396,7 @@ class Player:
             self.finish(step, None, error, fatal=False, stopped=stopped.is_set())
         else:
             ran_whole = not stopped.is_set()
-            if ran_whole and not isinstance(step.action, Wait):
+            if ran_whole and needs_settle(step.action, value):
                 stopped.wait(self.settle_s)
             self.finish(step, value, None, fatal=False, stopped=not ran_whole)
 
@@ -424,3 +424,9 @@ class Player:
             self.playing = None
             log.info("step %s ends: %s", step.id, status.value)
             self.cond.notify_all()
+
+
+def needs_settle(action: Action, value: object) -> bool:
+    if isinstance(action, Wait):
+        return False
+    return not (isinstance(value, PointerEnd) and value.how is PointerHow.COMPLETE)

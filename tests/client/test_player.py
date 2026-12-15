@@ -576,6 +576,19 @@ def test_a_stop_during_the_pause_ends_at_once_and_the_step_counts_as_done(thin, 
     assert typed(thin) == ["type:a"]
 
 
+@pytest.mark.parametrize(("how", "settles"), [(PointerHow.COMPLETE, False), (PointerHow.RELEASED, True)])
+def test_a_pointer_pauses_after_it_unless_the_model_saw_it_complete(thin, settling, how, settles):
+    thin.ends_with = how
+    batch = settling.submit([Pointer("Click Save", 1), Type("b")])
+    thin.ready()
+
+    reached_next = wait_until(lambda: typed(thin) == ["type:b"], timeout_s=1.0)
+
+    assert reached_next is not settles
+    batch.edit(Change(), stop=True)
+    waited(batch)
+
+
 def test_a_wait_step_has_no_pause_after_it(thin, settling):
     batch = settling.submit([Wait(0)])
     thin.ready()
