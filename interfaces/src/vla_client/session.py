@@ -1,6 +1,9 @@
+import hashlib
 import logging
 import queue
+import re
 import socket
+import ssl
 import threading
 import time
 import uuid
@@ -209,12 +212,26 @@ class ModelInfo:
     sessions_at_once: int
 
 
+CERT_SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
+
+
+def require_cert_sha256(value: object) -> str:
+    if not isinstance(value, str) or CERT_SHA256_PATTERN.fullmatch(value) is None:
+        raise ValueError(f"a certificate pin is 64 lowercase hex characters, the SHA-256 of the DER certificate: {value!r}")
+    return value
+
+
+def parse_cert_pin(value: object) -> str | None:
+    return None if value is None else require_cert_sha256(value)
+
+
 @dataclass(frozen=True)
 class SessionView:
     id: str
     status: SessionStatus
     model: str | None
     client_url: str | None
+    client_cert_sha256: str | None
     queue_position: int | None
     reason: str | None
 
@@ -226,6 +243,7 @@ class SessionView:
                 status=SessionStatus(answer["status"]),
                 model=answer.get("model"),
                 client_url=answer.get("client_url"),
+                client_cert_sha256=parse_cert_pin(answer.get("client_cert_sha256")),
                 queue_position=answer.get("queue_position"),
                 reason=answer.get("error") or answer.get("closing_reason"),
             )
@@ -512,6 +530,41 @@ Reply = TypeVar("Reply", bound=Message)
 class SessionLost(RuntimeError): ...
 
 
+class PinMismatch(SessionLost):
+    def __init__(self, expected: str, received: str):
+        super().__init__(
+            f"the server certificate does not match the pin: expected SHA-256 {expected}, received {received}"
+        )
+
+
+class PinnedContext(ssl.SSLContext):
+    cert_sha256: str
+
+    def __new__(cls, cert_sha256: str) -> "PinnedContext":
+        context = super().__new__(cls, ssl.PROTOCOL_TLS_CLIENT)
+        context.cert_sha256 = cert_sha256
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        return context
+
+    def wrap_socket(self, sock: socket.socket, *args, **kwargs) -> ssl.SSLSocket:
+        wrapped = super().wrap_socket(sock, *args, **kwargs)
+        der = wrapped.getpeercert(binary_form=True)
+        received = None if der is None else hashlib.sha256(der).hexdigest()
+        if received != self.cert_sha256:
+            wrapped.close()
+            raise PinMismatch(self.cert_sha256, received or "no certificate")
+        return wrapped
+
+
+def pinned_connect_options(url: str, cert_sha256: str | None) -> dict:
+    if cert_sha256 is None:
+        return {}
+    if not url.startswith("wss://"):
+        raise ValueError(f"a certificate pin needs a wss:// address, the address is {url}")
+    return {"ssl": PinnedContext(require_cert_sha256(cert_sha256))}
+
+
 class Cancelled(RuntimeError): ...
 
 
@@ -570,10 +623,12 @@ class Connection:
         self,
         url: str,
         key: str | None,
+        cert_sha256: str | None,
         on_close: Callable[["Connection", CloseInfo], None],
     ):
         self.url = url
         self.key = key
+        self.cert_sha256 = cert_sha256
         self.on_close = on_close
         self.ending_session_ids: set[str] = set()
         self.awaited: dict[tuple[MessageType, str], float] = {}
@@ -592,7 +647,11 @@ class Connection:
     def open(self, cancelled: threading.Event, package_version: str, platform: Platform) -> ServerConfigMessage:
         headers = None if self.key is None else {"Authorization": f"Bearer {self.key}"}
         self.ws = websockets.sync.client.connect(
-            self.url, compression=None, open_timeout=CONNECT_S, additional_headers=headers
+            self.url,
+            compression=None,
+            open_timeout=CONNECT_S,
+            additional_headers=headers,
+            **pinned_connect_options(self.url, self.cert_sha256),
         )
         try:
             self.ws.send(encode(ConfigMessage(package_version, platform)))
@@ -864,14 +923,13 @@ class Unreachable(Exception): ...
 
 
 def open_once(
-    url: str,
-    key: str | None,
+    address: "Address",
     on_close: Callable[[Connection, CloseInfo], None],
     cancelled: threading.Event,
     package_version: str,
     platform: Platform,
 ) -> Connection:
-    connection = Connection(url, key, on_close)
+    connection = Connection(address.url, address.key, address.cert_sha256, on_close)
     try:
         connection.open(cancelled, package_version, platform)
     except (websockets.exceptions.ConnectionClosed, websockets.exceptions.InvalidStatus) as error:
@@ -923,7 +981,7 @@ class Retries:
 
 
 def connect_with_retry(
-    endpoint: Callable[[], tuple[str, str | None]],
+    endpoint: Callable[[], "Address"],
     on_close: Callable[[Connection, CloseInfo], None],
     cancelled: threading.Event,
     package_version: str,
@@ -934,8 +992,7 @@ def connect_with_retry(
         if cancelled.is_set():
             raise Cancelled("the session closed during the connect")
         try:
-            url, key = endpoint()
-            return open_once(url, key, on_close, cancelled, package_version, platform)
+            return open_once(endpoint(), on_close, cancelled, package_version, platform)
         except Busy as busy:
             wait = retries.after_busy(str(busy))
         except (Unreachable, EndpointUnavailable) as failure:
@@ -945,7 +1002,13 @@ def connect_with_retry(
             raise Cancelled("the session closed during the connect")
 
 
-Address = tuple[str, str | None]
+@dataclass(frozen=True)
+class Address:
+    url: str
+    key: str | None = field(repr=False)
+    cert_sha256: str | None = None
+
+
 News = Callable[[str], None]
 
 
@@ -959,7 +1022,7 @@ class EndpointSource(Protocol):
 
 class FixedEndpoint:
     def __init__(self, url: str, key: str | None) -> None:
-        self.address = (url, key)
+        self.address = Address(url, key)
 
     def open(self, cancelled: threading.Event, news: News) -> str | None:
         return None
@@ -998,11 +1061,12 @@ class HostedApiEndpoint:
         if session is None or key is None or cancelled is None or news is None:
             raise RuntimeError("the API session is not open")
         try:
-            return self.await_worker(session, cancelled, news), key
+            view = self.await_worker(session, cancelled, news)
+            return Address(open_address(view), key, view.client_cert_sha256)
         except ApiError as error:
             raise EndpointUnavailable(passing_api_error(error)) from error
 
-    def await_worker(self, session: SessionView, cancelled: threading.Event, news: News) -> str:
+    def await_worker(self, session: SessionView, cancelled: threading.Event, news: News) -> SessionView:
         deadline = time.monotonic() + QUEUE_WAIT_S
         while True:
             if cancelled.is_set():
@@ -1010,7 +1074,7 @@ class HostedApiEndpoint:
             asked = time.monotonic()
             view = self.api.wait(session.id)
             if view.status is not SessionStatus.PENDING:
-                return open_address(view)
+                return view
             if asked >= deadline:
                 raise SessionLost(f"no free worker came in {QUEUE_WAIT_S:g} s")
             news(queue_news(view))

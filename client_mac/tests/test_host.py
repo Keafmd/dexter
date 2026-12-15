@@ -22,6 +22,7 @@ from dexter_client.player import Change, Pointer, Step
 from dexter_client.session import KeyRefusedError, ScreenBusy, ScreenLock
 from dexter_client.setup import LocalServer, LocalServerError, SavedSetup, ServerAddress, server_command
 from vla_client.session import (
+    Address,
     FixedEndpoint,
     HostedApi,
     HostedApiEndpoint,
@@ -239,7 +240,7 @@ def test_a_setup_on_this_mac_is_marked_and_a_later_setup_clears_the_mark(tmp_pat
 def test_a_websocket_url_is_reached_straight_with_or_without_a_key(url, key):
     endpoint = ServerAddress(url, key).endpoint(None)
     assert isinstance(endpoint, FixedEndpoint)
-    assert (url, key) == endpoint.endpoint()
+    assert Address(url, key) == endpoint.endpoint()
 
 
 def test_an_https_url_books_a_session_through_the_api_it_is_given():

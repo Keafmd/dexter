@@ -344,6 +344,7 @@ source = { virtual = "." }
 
 [package.dev-dependencies]
 dev = [
+    { name = "cryptography" },
     { name = "dexter-client" },
     { name = "dexter-interfaces", extra = ["mac"] },
     { name = "dexter-mcp" },
@@ -357,6 +358,7 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "cryptography" },
     { name = "dexter-client", editable = "client_mac" },
     { name = "dexter-interfaces", extras = ["mac"], editable = "interfaces" },
     { name = "dexter-mcp", editable = "mcp" },
