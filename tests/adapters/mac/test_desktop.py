@@ -185,6 +185,22 @@ def test_a_stop_during_typing_ends_it_before_the_next_character(monkeypatch):
     assert [character for character, _ in at] == ["a"]
 
 
+def test_characters_on_keypad_keys_are_typed_as_text_and_the_rest_by_key(monkeypatch, posted):
+    at: list = []
+    monkeypatch.setattr(desktop_module, "KeyboardController", lambda: TypingKeyboard(at))
+    monkeypatch.setattr(desktop_module, "get_unicode_to_keycode_map", lambda: {".": 0x41, "/": 0x4B, "a": 0x00, "7": 0x59})
+    monkeypatch.setattr(desktop_module, "TYPE_KEY_GAP_S", 0.0)
+
+    desktop_module.MacDesktop().type_text("a./", threading.Event())
+
+    assert [character for character, _ in at] == ["a"]
+    texts = [Quartz.CGEventKeyboardGetUnicodeString(event, 4, None, None)[1] for event in posted.events]
+    downs = [Quartz.CGEventGetType(event) == Quartz.kCGEventKeyDown for event in posted.events]
+    assert texts == [".", ".", "/", "/"]
+    assert downs == [True, False, True, False]
+    assert all(Quartz.CGEventGetFlags(event) == 0 for event in posted.events)
+
+
 def test_press_keys_presses_in_order_and_releases_in_reverse(monkeypatch):
     log: list = []
 
