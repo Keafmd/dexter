@@ -157,6 +157,9 @@ class TypingKeyboard:
     def type(self, character) -> None:
         self.at.append((character, time.monotonic()))
 
+    def tap(self, key) -> None:
+        self.at.append((key, time.monotonic()))
+
 
 def test_typing_leaves_a_gap_between_characters_so_the_app_keeps_up(monkeypatch):
     at: list = []
@@ -164,7 +167,7 @@ def test_typing_leaves_a_gap_between_characters_so_the_app_keeps_up(monkeypatch)
 
     desktop_module.MacDesktop().type_text("abc", threading.Event())
 
-    assert [character for character, _ in at] == ["a", "b", "c"]
+    assert [key for key, _ in at] == [KeyCode.from_vk(code) for code in (0x00, 0x0B, 0x08)]
     gaps = [later - earlier for (_, earlier), (_, later) in zip(at, at[1:], strict=False)]
     assert all(gap >= TYPE_KEY_GAP_S for gap in gaps)
 
@@ -174,15 +177,32 @@ def test_a_stop_during_typing_ends_it_before_the_next_character(monkeypatch):
     stopped = threading.Event()
 
     class StoppingKeyboard(TypingKeyboard):
-        def type(self, character) -> None:
-            super().type(character)
+        def tap(self, key) -> None:
+            super().tap(key)
             stopped.set()
 
     monkeypatch.setattr(desktop_module, "KeyboardController", lambda: StoppingKeyboard(at))
 
     desktop_module.MacDesktop().type_text("abc", stopped)
 
-    assert [character for character, _ in at] == ["a"]
+    assert [key for key, _ in at] == [KeyCode.from_vk(0x00)]
+
+
+def test_typing_uses_main_keyboard_keys_and_types_the_rest_as_text(monkeypatch):
+    at: list = []
+    monkeypatch.setattr(desktop_module, "KeyboardController", lambda: TypingKeyboard(at))
+    monkeypatch.setattr(desktop_module, "TYPE_KEY_GAP_S", 0.0)
+    monkeypatch.setattr(desktop_module, "main_block_keycodes", lambda: {".": 0x2F, "/": 0x2C, "1": 0x12})
+
+    desktop_module.MacDesktop().type_text("./1:", threading.Event())
+
+    assert [key for key, _ in at] == [KeyCode.from_vk(0x2F), KeyCode.from_vk(0x2C), KeyCode.from_vk(0x12), ":"]
+
+
+def test_dots_slashes_and_digits_come_from_the_main_keyboard_not_the_keypad():
+    keycodes = desktop_module.main_block_keycodes()
+
+    assert all(keycodes[character] < desktop_module.FIRST_KEYPAD_KEYCODE for character in "./1234567890-=")
 
 
 def test_press_keys_presses_in_order_and_releases_in_reverse(monkeypatch):

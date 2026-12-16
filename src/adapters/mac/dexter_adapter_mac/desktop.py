@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import mss
 import Quartz
 from pynput import keyboard
+from pynput._util.darwin import keycode_context, keycode_to_string
 from pynput.keyboard import Controller as KeyboardController
 
 from dexter_adapter_mac.config import DRAG_HOLD_S, DRAG_STEP_S, MAX_CLICK_COUNT, TYPE_KEY_GAP_S
@@ -17,6 +18,7 @@ from vla_client.screen import ButtonName, MouseCommand, ScreenPoint, WindowInfo,
 from vla_protocol import Rect
 
 PynputKey = keyboard.Key | keyboard.KeyCode
+FIRST_KEYPAD_KEYCODE = 0x41
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +93,11 @@ def resolve_key(name: str) -> PynputKey:
     if len(name) == 1:
         return keyboard.KeyCode.from_char(name)
     raise ValueError(f"unknown key {name!r}; use a pynput Key name or one character")
+
+
+def main_block_keycodes() -> dict[str, int]:
+    with keycode_context() as context:
+        return {keycode_to_string(context, keycode): keycode for keycode in range(FIRST_KEYPAD_KEYCODE)}
 
 
 def resolve_keys(names: Sequence[str]) -> list[PynputKey]:
@@ -245,11 +252,15 @@ class MacDesktop:
         self.release_keys(held)
 
     def type_text(self, text: str, stopped: threading.Event) -> None:
+        keycodes = main_block_keycodes()
         for index, character in enumerate(text):
             if index and stopped.wait(TYPE_KEY_GAP_S):
                 return
             if stopped.is_set():
                 return
+            if character in keycodes:
+                self.keys.tap(keyboard.KeyCode.from_vk(keycodes[character]))
+                continue
             try:
                 self.keys.type(character)
             except KeyboardController.InvalidCharacterException as error:
