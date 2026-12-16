@@ -10,6 +10,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "BatchEnded",
+    "BatchHeld",
     "Cancelled",
     "KeyRefused",
     "NotReady",
@@ -72,6 +73,13 @@ class BatchEnded(SessionError):
 
     def __init__(self) -> None:
         super().__init__("The batch has ended. Submit a new batch.")
+
+
+class BatchHeld(SessionError):
+
+    def __init__(self, step_id: str) -> None:
+        self.step_id = step_id
+        super().__init__(f"The batch is held at {step_id}. The edit did not change it.")
 
 
 class Cancelled(SessionError):

@@ -30,6 +30,7 @@ from dexter_client.discovery import (
 )
 from dexter_client.errors import (
     BatchEnded,
+    BatchHeld,
     Cancelled,
     KeyRefused,
     NotReady,
@@ -75,6 +76,7 @@ __all__ = [
     "ActiveStep",
     "Batch",
     "BatchEnded",
+    "BatchHeld",
     "BatchResult",
     "BatchStatus",
     "Cancelled",
