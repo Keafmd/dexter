@@ -15,7 +15,7 @@ from dexter_client.actions import (
     Type,
     Wait,
 )
-from dexter_client.errors import BatchEnded, SessionBusy, SessionEnded
+from dexter_client.errors import BatchEnded, BatchHeld, SessionBusy, SessionEnded
 from dexter_client.events import (
     BatchStatus,
     CaptureRestarted,
@@ -185,6 +185,34 @@ def test_a_held_batch_never_retries_on_its_own_and_an_empty_edit_keeps_the_hold(
     assert wait_until(lambda: False, 0.2) is False
     assert thin.calls.count("pointer:Click:1:15") == 1
     assert typed(thin) == []
+
+
+def test_an_edit_that_keeps_the_hold_is_refused_on_a_held_batch_and_changes_nothing(thin, player):
+    thin.ready()
+    thin.pointer_error = RuntimeError("no answer")
+    made, _ = player
+    batch = made.submit([Pointer("Click", 1), Type("later")])
+    waited(batch)
+    with pytest.raises(BatchHeld, match="held at s1"):
+        batch.edit(Change(set=(Type("more", id="s9"),)), keep_hold=True)
+    progress = batch.progress()
+    assert progress.status is BatchStatus.HELD
+    assert [step.id for step in progress.pending] == ["s2"]
+    thin.pointer_error = None
+    assert wait_until(lambda: False, 0.2) is False
+    assert typed(thin) == []
+
+
+def test_an_edit_that_keeps_the_hold_applies_while_the_batch_runs(thin, player):
+    thin.ready()
+    thin.block_play = True
+    made, _ = player
+    batch = made.submit([Pointer("Drag it", 1)])
+    assert thin.play_started.wait(5)
+    result = batch.edit(Change(set=(Type("next", id="s9"),)), keep_hold=True)
+    assert [step.id for step in result.queue] == ["s9"]
+    assert batch.progress().status is BatchStatus.RUNNING
+    batch.edit(Change(), stop=True)
 
 
 def test_a_failed_step_is_replaced_by_its_id_and_the_rest_plays(thin, player):

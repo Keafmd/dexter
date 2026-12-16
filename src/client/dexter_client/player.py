@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from dexter_client.actions import Action, Change, Controls, Pointer, Step, Wait
 from dexter_client.config import MAX_WAIT_S, PLAYER_POLL_S, UI_SETTLE_S
-from dexter_client.errors import BatchEnded, SessionBusy
+from dexter_client.errors import BatchEnded, BatchHeld, SessionBusy
 from dexter_client.events import (
     ActiveStep,
     BatchResult,
@@ -108,8 +108,8 @@ class Batch:
         self.discarded: tuple[Step, ...] = ()
         self.final: BatchResult | None = None
 
-    def edit(self, change: Change, *, stop: bool = False) -> EditResult:
-        return self.player.edit(self, change, stop=stop)
+    def edit(self, change: Change, *, stop: bool = False, keep_hold: bool = False) -> EditResult:
+        return self.player.edit(self, change, stop=stop, keep_hold=keep_hold)
 
     def wait(self) -> BatchResult:
         return self.player.wait_batch(self)
@@ -194,12 +194,14 @@ class Player:
     def is_busy(self) -> bool:
         return self.batch is not None and self.snapshot(self.batch).status in (BatchStatus.RUNNING, BatchStatus.HELD)
 
-    def edit(self, batch: Batch, change: Change, *, stop: bool) -> EditResult:
+    def edit(self, batch: Batch, change: Change, *, stop: bool, keep_hold: bool = False) -> EditResult:
         with self.cond:
             if self.halt_error is not None:
                 raise self.halt_error
             if self.snapshot(batch).status not in (BatchStatus.RUNNING, BatchStatus.HELD):
                 raise BatchEnded
+            if keep_hold and self.held is not None:
+                raise BatchHeld(self.held.step.id)
             queued = () if stop else tuple(self.queue)
             lineup = Lineup(queued, self.playing, tuple(result.step for result in self.results))
             merged, refused = merge(lineup, change, self.used | lineup.ids())
