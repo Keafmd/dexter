@@ -1456,8 +1456,11 @@ class ThinSession:
         except Exception as error:
             self.finish(Phase.FAILED, lost_text(error))
             raise
-        for target, name in ((self.run_open, "vla-open"), (self.watch_stream, "vla-watch")):
-            threading.Thread(target=target, name=name, daemon=True).start()
+        if isinstance(self.endpoint, NoServer) and self.link_loss is LinkLoss.KEEP_LOCAL:
+            self.advance(Phase.LOCAL)
+        else:
+            threading.Thread(target=self.run_open, name="vla-open", daemon=True).start()
+        threading.Thread(target=self.watch_stream, name="vla-watch", daemon=True).start()
 
     def main_display(self) -> Rect:
         displays = self.desktop.display_rects()
